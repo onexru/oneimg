@@ -99,3 +99,22 @@ func TestFormatTokenExpiry(t *testing.T) {
 		}
 	}
 }
+
+// 永久凭据的哨兵时间不能踩到 DATETIME 上限。
+//
+// MySQL 驱动写入前会做 v.In(cfg.Loc)，而 database.go 里 Loc = time.Local：
+// 哨兵若取 UTC 的最后一秒，东八区会滚成 10000-01-01，超过 MySQL DATETIME
+// 的 9999-12-31 23:59:59 上限，严格模式下永久凭据根本存不进去。这里用最
+// 极端的 ±14/-12 时区兜住，避免以后有人把它「优化」回 23:59:59。
+func TestPermanentSentinelSurvivesTimezoneShift(t *testing.T) {
+	for _, offset := range []int{14, 8, 0, -8, -12} {
+		loc := time.FixedZone("probe", offset*3600)
+		local := PermanentExpiresAt.In(loc)
+		if local.Year() > 9999 {
+			t.Fatalf("UTC%+d 下哨兵越界：%s", offset, local.Format("2006-01-02 15:04:05"))
+		}
+	}
+	if !PermanentExpiresAt.After(time.Now().Add(MaxTokenLifetime)) {
+		t.Fatal("哨兵时间必须晚于最长可配置有效期，否则历史 expires_at > now 查询会失效")
+	}
+}

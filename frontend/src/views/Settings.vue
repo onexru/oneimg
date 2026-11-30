@@ -143,7 +143,10 @@ const apiTokenExpirySpec = computed(() => {
     if (apiTokenExpiry.value !== 'custom') return apiTokenExpiry.value
     const unit = ['d', 'h', 'm'].includes(apiTokenCustomUnit.value) ? apiTokenCustomUnit.value : 'd'
     const max = unit === 'd' ? 3650 : (unit === 'h' ? 87600 : 5256000)
-    const amount = Math.min(max, Math.max(1, Math.floor(Number(apiTokenCustomAmount.value) || 1)))
+    // 分钟要按 5 起步：后端 MinTokenLifetime 是 5 分钟，1~4 分钟会被 400 挡回，
+    // 前端先夹住，用户输 1 分钟时看到的是「5 分钟」而不是一次失败提示。
+    const min = unit === 'm' ? 5 : 1
+    const amount = Math.min(max, Math.max(min, Math.floor(Number(apiTokenCustomAmount.value) || min)))
     return `${amount}${unit}`
 })
 

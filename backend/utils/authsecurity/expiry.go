@@ -18,7 +18,13 @@ const (
 
 // PermanentExpiresAt 是「永久有效」凭据落库的哨兵时间。它只用于让历史查询
 // （expires_at > now、expires_at 索引）继续成立，权限判断一律看 NeverExpires。
-var PermanentExpiresAt = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+//
+// 取当天 00:00:00 而不是 23:59:59：MySQL 驱动写入前会做 v.In(cfg.Loc)，而
+// database.go 里 Loc = time.Local，UTC 的最后几个小时在正时区会滚到
+// 10000-01-01，超过 DATETIME 上限 9999-12-31 23:59:59——严格模式下直接报
+// Incorrect datetime value，永久凭据根本存不进去。零点留给时区平移 14 小时
+// 的余量，任何时区都仍停在 9999 年。
+var PermanentExpiresAt = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 // ErrTokenExpiry 表示有效期配置无法解析或超出允许范围。
 var ErrTokenExpiry = errors.New("API 凭据有效期无效")

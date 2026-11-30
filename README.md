@@ -424,6 +424,10 @@ curl -X POST "$HOST/api/settings/api-credential/expiry" \
 已经过期的 token 不允许再改有效期（返回 409），否则一次「改配置」就能让本该失效的
 凭据重新生效；请重新生成。有效期接口要求**浏览器会话**，不能用 API Token 调自己。
 
+> 永久有效的 token 一旦泄露就是长期有效：撤销它只能重新生成（会同时换掉 key），所以只在
+> 受控环境（CI、固定服务器）使用，并配合定期轮换。不传 `expiry` 的调用方仍拿到 30 天的
+> 凭据，老脚本不需要改。
+
 ### 上传接口（API）
 
 `POST /api/upload`（单张）与 `POST /api/upload/images`（批量）走**同一套**解析逻辑，

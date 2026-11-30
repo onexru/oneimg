@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"oneimg/backend/database"
 	"oneimg/backend/middlewares"
@@ -25,11 +26,12 @@ type apiExpiryRequest struct {
 // 只有语法/范围错误才报 400，避免把「老客户端不带参数」当成错误。
 func bindAPITokenExpiry(c *gin.Context) (authsecurity.TokenExpiry, bool) {
 	var req apiExpiryRequest
-	if c.Request.ContentLength != 0 {
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, result.Error(400, "请求参数错误"))
-			return authsecurity.TokenExpiry{}, false
-		}
+	// 用 EOF 而不是 ContentLength 判断空 body：chunked 传输时长度是 -1，
+	// 按长度判断会把「确实没带 body」的请求当成 JSON 解析失败。只有真正的
+	// 语法错误才 400，空 body 与空字段一样走默认 30 天。
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, result.Error(400, "请求参数错误"))
+		return authsecurity.TokenExpiry{}, false
 	}
 	expiry, err := authsecurity.ParseTokenExpiry(req.Expiry)
 	if err != nil {

@@ -231,7 +231,7 @@
                                         <input
                                             v-model.number="apiTokenCustomAmount"
                                             type="number"
-                                            min="1"
+                                            :min="apiTokenCustomUnit === 'm' ? 5 : 1"
                                             step="1"
                                             class="input-modern w-24"
                                             aria-label="有效期数值"
