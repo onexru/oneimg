@@ -81,7 +81,7 @@ OneImg 是一个功能完整的自托管图床与图片管理系统。它的核�
 | Cloudflare R2 | 独立存储类型，支持专用端点与 CDN、浏览器直传 |
 | S3 兼容 | 支持 Cloudflare R2、阿里云 OSS 等 S3 协议存储 |
 | FTP | 传统 FTP 服务器 |
-| WebDAV | 支持 Nextcloud、坚果云等 WebDAV 服务 |
+| WebDAV | 支持 Nextcloud、坚果云、OpenList/AList 网盘网关（网关重定向到签名直链的下载链路已适配） |
 | Telegram | 通过 Telegram Bot 将图片发送到频道/私聊 |
 
 **核心设计理念**：

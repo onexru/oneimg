@@ -423,16 +423,51 @@ func testWebDAVStorage(ctx context.Context, bucket models.Buckets) (string, erro
 		BaseURL: config.WebdavURL, Username: config.WebdavUser, Password: config.WebdavPass, Timeout: 15 * time.Second,
 	})
 	remotePath := ".oneimg-connection-test-" + uuid.NewString() + ".txt"
-	if err := client.WebDAVUpload(ctx, remotePath, strings.NewReader("oneimg storage connection test")); err != nil {
+	content := []byte("oneimg storage connection test")
+	if err := client.WebDAVUpload(ctx, remotePath, bytes.NewReader(content)); err != nil {
 		return "", err
 	}
+
+	// 写进去还得读得回来。
+	//
+	// 只测「写入 + 删除」会放过一类很常见的网关配置错误：OpenList / AList
+	// 挂云盘后下载会被 302 到对象存储的签名直链，链路一旦不通，测试照样绿，
+	// 用户却要等到打开图片时才看到 502。这里补一次读回校验，把问题挡在添加阶段。
+	if err := verifyWebDAVReadback(ctx, client, remotePath, content); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = client.WebDAVDelete(cleanupCtx, remotePath)
+		return "", err
+	}
+
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := client.WebDAVDelete(cleanupCtx, remotePath); err != nil {
 		return "", fmt.Errorf("写入成功，但测试文件清理失败: %w", err)
 	}
-	return "已验证 WebDAV 认证、写入与删除权限", nil
+	return "已验证 WebDAV 认证、读、写与删除权限", nil
 }
+
+// verifyWebDAVReadback 读回刚写入的测试文件并逐字节比对。
+func verifyWebDAVReadback(ctx context.Context, client *webdavclient.WebDAVClient, remotePath string, want []byte) error {
+	response, err := client.WebDAVGetFile(ctx, remotePath)
+	if err != nil {
+		return fmt.Errorf("写入成功，但读取失败: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("写入成功，但读取返回 HTTP %d，请检查该存储的下载链路", response.StatusCode)
+	}
+	body, err := safefetch.ReadLimited(response.Body, 64<<10)
+	if err != nil {
+		return fmt.Errorf("写入成功，但读取失败: %w", err)
+	}
+	if !bytes.Equal(body, want) {
+		return errors.New("写入成功，但读回内容与写入不一致，请检查存储路径映射")
+	}
+	return nil
+}
+
 
 func testTelegramStorage(ctx context.Context, bucket models.Buckets) (string, error) {
 	config := utilsBuckets.ConvertToTelegramBucket(bucket.Config)
