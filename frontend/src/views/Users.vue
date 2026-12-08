@@ -21,10 +21,14 @@
           class="input-modern pl-9 py-2.5 min-h-0 w-full"
           @input="onSearchInput"
         />
-        <i
+        <!-- 转圈放在内层：外层靠 transform 做垂直居中，
+             而 .icon-spin 的旋转动画也占用 transform，套在同一个元素上会互相覆盖。 -->
+        <span
           v-if="searchInput !== debouncedSearch"
-          class="ri-loader-2-line absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm animate-spin"
-        ></i>
+          class="absolute right-3.5 top-1/2 flex -translate-y-1/2 text-slate-400"
+        >
+          <i class="icon-spin"></i>
+        </span>
       </div>
       <div class="flex items-center gap-2.5 w-full sm:w-auto">
         <select

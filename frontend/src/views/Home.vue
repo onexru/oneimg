@@ -41,11 +41,11 @@
       </div>
 
           <div 
-          class="imageflow-dropzone upload-area relative cursor-pointer overflow-hidden transition-all duration-300"
+          class="imageflow-dropzone upload-area relative cursor-pointer overflow-hidden"
           :class="{ 
-            'border-primary/30 bg-primary/5 dark:bg-primary/5': isDragOver,
-            'border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-slate-900/40': !isDragOver && !isUploading,
-            'border-primary/50 bg-primary/10 dark:bg-primary/10': isUploading
+            'is-drag-over': isDragOver,
+            'is-uploading': isUploading,
+            'is-idle': !isDragOver && !isUploading
           }"
           @drop="handleDrop"
           @dragover.prevent="handleDragOver"
@@ -53,7 +53,8 @@
           @dragleave="handleDragLeave"
           @click="triggerFileInput"
         >
-          <div v-if="!isUploading" class="upload-content px-1 py-4 text-center">
+          <Transition name="upload-swap" mode="out-in">
+          <div v-if="!isUploading" key="idle" class="upload-content px-1 py-4 text-center">
             <div class="upload-icon mb-1.5 text-3xl text-slate-900 dark:text-white">
               <i class="ri-upload-cloud-line"></i>
             </div>
@@ -78,15 +79,19 @@
           </div>
 
           <!-- 上传进度状态 -->
-          <div v-else class="upload-progress px-3 py-8 text-center sm:px-4 sm:py-10">
-            <div class="spinner w-10 h-10 border-4 border-primary/30 border-t-primary rounded-full animate-spin mx-auto mb-3"></div>
+          <div v-else key="busy" class="upload-progress px-3 py-8 text-center sm:px-4 sm:py-10">
+            <div class="upload-spinner mx-auto mb-3" role="progressbar" aria-label="正在上传"></div>
             <p class="text-secondary text-sm mb-3">{{ uploadSummary }}</p>
             <template v-if="legacyUploading">
-              <progress class="block h-2 w-full max-w-md mx-auto accent-blue-600" :value="uploadProgress == null ? undefined : uploadProgress" max="100" aria-label="文件传输进度"></progress>
+              <div class="mx-auto flex w-full max-w-md items-center gap-3">
+                <UploadProgressBar :value="uploadProgress" label="文件传输进度" />
+                <span class="progress-value">{{ uploadProgress == null ? '上传中' : Math.round(uploadProgress) + '%' }}</span>
+              </div>
               <button class="soft-button mt-3 px-3 py-1.5 text-xs" type="button" @click.stop="cancelLegacyUpload()">停止本次请求</button>
               <p class="mt-2 text-xs text-slate-500">停止请求不保证撤回服务器已接收的文件，请检查最近上传。</p>
             </template>
           </div>
+          </Transition>
         </div>
 
         <input 
@@ -264,7 +269,7 @@
                 :disabled="!canCreateTag || creatingTag || !newTagName.trim()"
                 @click="createUploadTag"
               >
-                <i :class="creatingTag ? 'ri-loader-4-line animate-spin' : 'ri-add-line'" aria-hidden="true"></i>
+                <i :class="creatingTag ? 'ri-loader-4-line icon-spin' : 'ri-add-line'" aria-hidden="true"></i>
               </button>
             </div>
             <p id="upload-new-tag-hint" class="field-hint" :class="{ 'text-red-600 dark:text-red-400': newTagError }">
@@ -327,6 +332,7 @@ import FolderDialog from '@/components/FolderDialog.vue';
 import { useFolders } from '@/composables/useFolders.js';
 import { folderFilter, folderAccount, folderLabel } from '@/utils/folders.js';
 import DirectUploadTaskStatus from '@/components/DirectUploadTaskStatus.vue';
+import UploadProgressBar from '@/components/UploadProgressBar.vue';
 import { createHomeDirectTasks } from '@/utils/homeDirectTasks.js';
 import RecentImageCard from '@/components/home/RecentImageCard.vue';
 import DialogShell from '@/components/DialogShell.vue';

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -262,25 +263,94 @@ func (c *WebDAVClient) WebDAVDelete(ctx context.Context, path string) error {
 	return fmt.Errorf("删除失败，状态码：%d", resp.StatusCode)
 }
 
-// WebDAVGetFile 获取文件流
+// WebDAVGetFile 获取文件流。
+//
+// 必须跟随 3xx：OpenList / AList 挂上云盘后，GET 回的是 302 + 对象存储签名直链，
+// 不跟随就只能拿到一个 302 空壳，上层会把它当成「文件获取失败」。
+// 跳转到域外时不再附 BasicAuth（签名直链是第三方域，不能收 WebDAV 口令），
+// 并且每跳都重新校验目标是否落在公网，避免被网关引向内网。
 func (c *WebDAVClient) WebDAVGetFile(ctx context.Context, path string) (*http.Response, error) {
 	cleanPath := c.NormalizePath(path)
-	fullURL := c.config.BaseURL + cleanPath
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("构建GET请求失败：%w", err)
-	}
-
-	if c.config.Username != "" && c.config.Password != "" {
-		req.SetBasicAuth(c.config.Username, c.config.Password)
-	}
-	req.Header.Set("User-Agent", "OneIMG-Proxy/1.0")
-
+	target := c.config.BaseURL + cleanPath
 	client := c.httpClient()
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("GET请求失败：%w", err)
+
+	for hop := 0; ; hop++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return nil, fmt.Errorf("构建GET请求失败：%w", err)
+		}
+		if c.config.Username != "" && c.config.Password != "" && sameEndpoint(target, c.config.BaseURL) {
+			req.SetBasicAuth(c.config.Username, c.config.Password)
+		}
+		req.Header.Set("User-Agent", "OneIMG-Proxy/1.0")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("GET请求失败：%w", err)
+		}
+		next, redirectErr := redirectLocation(resp, target)
+		if redirectErr != nil {
+			resp.Body.Close()
+			return nil, redirectErr
+		}
+		if next == "" {
+			return resp, nil
+		}
+		resp.Body.Close()
+		if hop >= maxDownloadRedirects {
+			return nil, errors.New("重定向次数过多")
+		}
+		target = next
 	}
-	return resp, nil
 }
+
+// maxDownloadRedirects 是单次下载允许跟随的重定向跳数。
+const maxDownloadRedirects = 5
+
+// redirectLocation 返回 3xx 的下一跳地址（已校验为公网 http/https）；
+// 不是重定向时返回空串。
+func redirectLocation(resp *http.Response, base string) (string, error) {
+	switch resp.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return "", nil
+	}
+	raw := strings.TrimSpace(resp.Header.Get("Location"))
+	if raw == "" {
+		return "", errors.New("重定向缺少 Location")
+	}
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return "", errors.New("重定向目标无效")
+	}
+	next, err := baseURL.Parse(raw)
+	if err != nil || (next.Scheme != "http" && next.Scheme != "https") || next.Host == "" {
+		return "", errors.New("重定向目标无效")
+	}
+	// 同源跳转沿用已校验过的端点（自建 NAS 可能就在内网）；
+	// 跳到新主机才要求落在公网。
+	if !sameEndpoint(next.String(), base) {
+		if err := validateRedirectTarget(next.String()); err != nil {
+			return "", errors.New("重定向目标指向内网或保留地址")
+		}
+	}
+	return next.String(), nil
+}
+
+// validateRedirectTarget 校验重定向目标是否落在公网。
+// 抽成变量是为了让回归测试能指向本地测试服务器。
+var validateRedirectTarget = func(raw string) error {
+	return safefetch.ValidatePublicHTTPURL(raw)
+}
+
+// sameEndpoint 判断两处地址是否同协议同主机：只有这种重定向才允许带认证。
+func sameEndpoint(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+

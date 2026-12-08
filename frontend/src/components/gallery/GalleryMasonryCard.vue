@@ -14,7 +14,7 @@
       <!-- 占位转圈用组件内状态控制：不能靠父级加 .hidden，因为
            .masonry-loading 自带 display:grid，scoped 特异性高过单类 .hidden，
            加了也不会隐藏（这正是「图片已加载还转圈」的原因）。 -->
-      <span v-if="!image.deleting && !loaded" class="masonry-loading"><i class="ri-loader-4-line animate-spin" aria-hidden="true"></i></span>
+      <span v-if="!image.deleting && !loaded" class="masonry-loading"><i class="ri-loader-4-line icon-spin" aria-hidden="true"></i></span>
       <i v-else-if="image.deleting" class="ri-image-off-line masonry-deleted" aria-hidden="true"></i>
       <img
         v-if="!image.deleting"

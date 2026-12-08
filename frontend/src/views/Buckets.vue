@@ -93,7 +93,7 @@
             @click="TestSavedBucket(storage)"
             class="soft-button text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <i :class="testingBucketId === storage.id ? 'ri-loader-4-line animate-spin' : 'ri-pulse-line'"></i>
+            <i :class="testingBucketId === storage.id ? 'ri-loader-4-line icon-spin' : 'ri-pulse-line'"></i>
             {{ testingBucketId === storage.id ? '测试中' : '测试连接' }}
           </button>
           <template v-if="storage.type !== 'default'">
@@ -102,7 +102,7 @@
               :disabled="togglingBucketId === storage.id"
               @click="ToggleBucketEnabled(storage)"
               class="soft-button text-sm disabled:cursor-wait disabled:opacity-60">
-              <i :class="togglingBucketId === storage.id ? 'ri-loader-4-line animate-spin' : (storage.disabled ? 'ri-play-circle-line' : 'ri-pause-circle-line')"></i>
+              <i :class="togglingBucketId === storage.id ? 'ri-loader-4-line icon-spin' : (storage.disabled ? 'ri-play-circle-line' : 'ri-pause-circle-line')"></i>
               {{ togglingBucketId === storage.id ? '处理中' : (storage.disabled ? '启用存储' : '临时停用') }}
             </button>
             <button
@@ -258,6 +258,7 @@ const AddBucketModal = () => {
       {
         text: '测试连接',
         type: 'default',
+        busyText: '测试中',
         callback: (_, formData) => TestDraftBucket(formData)
       },
       {
@@ -339,6 +340,7 @@ const UpdateBucketModal = (bucket) => {
       {
         text: '测试连接',
         type: 'default',
+        busyText: '测试中',
         callback: (_, formData) => TestDraftBucket(formData, bucket.id)
       },
       {

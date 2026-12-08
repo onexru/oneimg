@@ -31,7 +31,7 @@
   </p>
 
   <p v-if="busy && !rows.length" role="status" class="flex items-center gap-2 py-6 text-sm text-slate-500 dark:text-slate-400">
-    <i class="ri-loader-4-line animate-spin" aria-hidden="true"></i>正在加载会话…
+    <i class="ri-loader-4-line icon-spin" aria-hidden="true"></i>正在加载会话…
   </p>
   <p v-else-if="!rows.length && !error" role="status" class="rounded-[var(--radius-sm)] border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500 dark:border-white/10 dark:text-slate-400">
     暂无未过期会话。

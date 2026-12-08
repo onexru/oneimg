@@ -12,7 +12,7 @@
         <p class="surface-subtitle">最近 30 天内的成功登录，最多 100 条。会话续期不会新增记录。</p>
       </div>
       <button type="button" class="soft-button shrink-0" :disabled="busy" @click="load">
-        <i :class="busy ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
+        <i :class="busy ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
         {{ busy ? '加载中…' : '刷新' }}
       </button>
     </div>
@@ -22,7 +22,7 @@
       <span>{{ error }}</span>
     </p>
     <p v-else-if="busy && !rows.length" role="status" class="flex items-center gap-2 py-6 text-sm text-slate-500 dark:text-slate-400">
-      <i class="ri-loader-4-line animate-spin" aria-hidden="true"></i>正在加载登录历史…
+      <i class="ri-loader-4-line icon-spin" aria-hidden="true"></i>正在加载登录历史…
     </p>
     <p v-else-if="!rows.length" role="status" class="rounded-[var(--radius-sm)] border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500 dark:border-white/10 dark:text-slate-400">
       最近 30 天暂无登录记录。

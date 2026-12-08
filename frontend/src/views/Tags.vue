@@ -34,7 +34,7 @@
           :disabled="isAdding || !tagInput.trim()"
           @click="handleAddTag"
         >
-          <i :class="isAdding ? 'ri-loader-4-line animate-spin' : 'ri-add-line'" aria-hidden="true"></i>
+          <i :class="isAdding ? 'ri-loader-4-line icon-spin' : 'ri-add-line'" aria-hidden="true"></i>
           <span>{{ isAdding ? '提交中' : '添加' }}</span>
         </button>
       </div>

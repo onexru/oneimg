@@ -45,7 +45,7 @@
           :disabled="checking"
           @click="checkForUpdate"
         >
-          <i :class="checking ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
+          <i :class="checking ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
           <span>{{ checking ? '检查中…' : '检查更新' }}</span>
         </button>
       </div>

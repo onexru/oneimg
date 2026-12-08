@@ -320,6 +320,146 @@
     border-radius: var(--radius-sm);
   }
 
+  /* 正在显示「处理中 / 测试中」的那颗按钮：它虽然也是 disabled，
+     但它是当前进度指示器，不该被 disabled 的半透明压暗。 */
+  button.is-busy:disabled {
+    opacity: 1;
+  }
+
+  /* ===== 行内转圈 =====
+     与存储卡片下那个「测试连接」按钮的效果保持一致：就是 remixicon 的
+     ri-loader-4-line 加旋转，靠 inline-block 保证行内元素也能吃到 transform
+     （行内元素上的 transform 会被浏览器忽略，直接写 animate-spin 在普通按钮里不转）。
+     这里不画 conic-gradient 环：小尺寸下渐变 + mask 边缘会有可见毛刺。 */
+  .icon-spin {
+    display: inline-block;
+    animation: icon-rotate 0.9s linear infinite;
+  }
+
+  @keyframes icon-rotate {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    /* 放慢而不是停住：它承载「正在处理」的状态，静止会被读成卡死 */
+    .icon-spin {
+      animation-duration: 2.4s;
+    }
+  }
+
+  /* ===== 上传进度条 =====
+     取代原生 <progress>：原生元素在 Chrome / Firefox / Safari 上的轨道高度、
+     圆角、不确定态动画各不相同，且 accent-color 只能改一个主色。
+     这里用轨道 + 填充两块，确定进度走宽度过渡，未知总量走来回滑动。 */
+  .progress-track {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgb(226 232 240);
+    box-shadow: inset 0 1px 2px rgb(15 23 42 / 0.08);
+  }
+
+  .dark .progress-track {
+    background: rgb(255 255 255 / 0.14);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45);
+  }
+
+  .progress-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: block;
+    height: 100%;
+    width: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #1d4ed8, #3b82f6 55%, #60a5fa);
+    /* 只用 width 过渡：服务端进度是离散回报的，硬跳会显得进度在抽搐 */
+    transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* 高光扫过：让「在推进」有持续动感，光看数值抖动会以为卡住 */
+  .progress-sheen {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 25%, rgb(255 255 255 / 0.5) 50%, transparent 75%);
+    transform: translateX(-100%);
+    animation: progress-sheen 1.5s ease-in-out infinite;
+  }
+
+  @keyframes progress-sheen {
+    0% {
+      transform: translateX(-100%);
+    }
+    65%,
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  /* 未知总量：一段来回滑动的填充 */
+  .progress-track.is-indeterminate .progress-fill {
+    width: 38%;
+    animation: progress-slide 1.3s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+
+  @keyframes progress-slide {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(295%);
+    }
+  }
+
+  /* 完成：换成成功色并停掉扫光，给出「这段结束了」的明确信号 */
+  .progress-track.is-complete .progress-fill {
+    background: linear-gradient(90deg, #059669, #10b981);
+  }
+
+  .progress-track.is-complete .progress-sheen {
+    animation: none;
+    opacity: 0;
+  }
+
+  /* 进度条右侧的百分比读数：等宽数字，避免宽度跳动 */
+  .progress-value {
+    @apply shrink-0 text-right text-xs tabular-nums text-slate-500 dark:text-slate-400;
+    min-width: 2.5rem;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .progress-fill {
+      transition: none;
+    }
+
+    .progress-sheen {
+      animation: none;
+      opacity: 0.35;
+    }
+
+    /* 不确定态不能停成静止条：那会让「未知进度」看起来像「99% 卡住」，
+       改成整条低频明暗呼吸，仍然是「在跑」的语义。 */
+    .progress-track.is-indeterminate .progress-fill {
+      width: 100%;
+      animation: progress-breathe 2s ease-in-out infinite;
+    }
+
+    @keyframes progress-breathe {
+      0%,
+      100% {
+        opacity: 0.45;
+      }
+      50% {
+        opacity: 0.8;
+      }
+    }
+  }
+
   .input-modern {
     @apply min-h-10 w-full border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none transition placeholder:text-slate-400 focus:border-primary/50 focus:ring-4 focus:ring-primary/10 dark:border-white/10 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-primary/60;
     border-radius: var(--radius-sm);
@@ -483,6 +623,160 @@
 
   .imageflow-dropzone {
     @apply rounded-[var(--radius-lg)] border border-dashed border-slate-300 bg-slate-50 px-3 py-2 transition-all sm:px-4 dark:border-white/10 dark:bg-slate-950/80;
+  }
+
+  /* ===== 上传拖放区的状态动效 =====
+     三种状态各给一种可区分的反馈，全部只动 transform / box-shadow / 颜色，
+     不触发重排：
+       空闲悬停 → 抬起 2px + 主色描边，说明「这里可以点」
+       拖入     → 抬起 + 主色光晕呼吸 + 图标上下浮动，说明「松手就收」
+       上传中   → 进度环旋转，卡片底色转主色
+     颜色统一写在这里而不是散在模板的 utility 里：utility 会盖掉本层声明，
+     而且同一属性在两条规则间来回切换时过渡会断，看起来就是「闪一下」。 */
+  .upload-area {
+    will-change: transform, box-shadow;
+    transition:
+      transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.24s ease,
+      background-color 0.24s ease;
+  }
+
+  .upload-area.is-idle {
+    @apply border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-slate-900/40;
+  }
+
+  .upload-area.is-idle:hover {
+    border-color: rgb(37 99 235 / 0.35);
+    transform: translateY(-2px);
+    box-shadow: 0 14px 30px -22px rgb(37 99 235 / 0.65), 0 2px 6px -4px rgb(15 23 42 / 0.12);
+  }
+
+  .dark .upload-area.is-idle:hover {
+    border-color: rgb(96 165 250 / 0.4);
+    box-shadow: 0 14px 30px -20px rgb(0 0 0 / 0.85), 0 2px 6px -4px rgb(0 0 0 / 0.5);
+  }
+
+  /* 按下时轻微回弹，给点击一个「实感」；抬起位移一并撤掉，避免和悬停打架 */
+  .upload-area.is-idle:active {
+    transform: translateY(0) scale(0.998);
+  }
+
+  .upload-area.is-drag-over {
+    @apply border-primary/45 bg-primary/5 dark:border-primary-light/45 dark:bg-primary/10;
+    transform: translateY(-2px) scale(1.006);
+    animation: upload-drag-glow 1.9s ease-in-out infinite;
+  }
+
+  @keyframes upload-drag-glow {
+    0%,
+    100% {
+      box-shadow: 0 0 0 3px rgb(37 99 235 / 0.1), 0 16px 34px -26px rgb(37 99 235 / 0.55);
+    }
+    50% {
+      box-shadow: 0 0 0 7px rgb(37 99 235 / 0.04), 0 22px 40px -26px rgb(37 99 235 / 0.7);
+    }
+  }
+
+  .upload-area.is-uploading {
+    @apply border-primary/50 bg-primary/10 dark:border-primary-light/40 dark:bg-primary/10;
+  }
+
+  /* 图标：悬停时上浮一点，拖入时上下浮动（像在接住文件） */
+  .upload-area .upload-icon i {
+    display: inline-block;
+    will-change: transform;
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .upload-area.is-idle:hover .upload-icon i {
+    transform: translateY(-3px) scale(1.08);
+  }
+
+  .upload-area.is-drag-over .upload-icon i {
+    animation: upload-icon-bob 1.05s ease-in-out infinite;
+  }
+
+  @keyframes upload-icon-bob {
+    0%,
+    100% {
+      transform: translateY(-3px) scale(1.06);
+    }
+    50% {
+      transform: translateY(3px) scale(1.12);
+    }
+  }
+
+  /* 上传中的进度环：conic-gradient + 环形遮罩，比 border 旋转更干净
+     （border 方案在圆角容器里会出现方形残影） */
+  .upload-spinner {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    background: conic-gradient(
+      from 0deg,
+      rgb(37 99 235 / 0) 0deg,
+      rgb(37 99 235 / 0.12) 200deg,
+      #2563eb 328deg,
+      #93c5fd 360deg
+    );
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
+    mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3.5px));
+    animation: upload-spin 0.95s linear infinite;
+  }
+
+  .dark .upload-spinner {
+    background: conic-gradient(
+      from 0deg,
+      rgb(96 165 250 / 0) 0deg,
+      rgb(96 165 250 / 0.14) 200deg,
+      #3b82f6 328deg,
+      #bfdbfe 360deg
+    );
+  }
+
+  @keyframes upload-spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  /* 空闲态 ↔ 上传态换场：轻微淡入上浮，避免内容硬切 */
+  .upload-swap-enter-active,
+  .upload-swap-leave-active {
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+
+  .upload-swap-enter-from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  .upload-swap-leave-to {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .upload-area,
+    .upload-area .upload-icon i,
+    .upload-swap-enter-active,
+    .upload-swap-leave-active {
+      transition: none;
+    }
+
+    .upload-area.is-idle:hover,
+    .upload-area.is-idle:active,
+    .upload-area.is-drag-over,
+    .upload-area.is-drag-over .upload-icon i {
+      transform: none;
+      animation: none;
+    }
+
+    /* 进度环放慢而不是停住：它承载「正在进行」的状态信息，静止会误导 */
+    .upload-spinner {
+      animation-duration: 2.4s;
+    }
   }
 
   /* ===== 上传卡的只读信息胶囊 =====

@@ -13,7 +13,10 @@
       </div>
     </div>
     <template v-if="view.showProgress">
-      <progress class="block h-2 w-full accent-blue-600" :value="task.percent == null ? undefined : task.percent" max="100" :aria-label="`${task.filename} 文件传输进度`"></progress>
+      <div class="flex items-center gap-3">
+        <UploadProgressBar :value="task.percent" :label="`${task.filename} 文件传输进度`" />
+        <span v-if="task.percent != null" class="progress-value">{{ Math.round(task.percent) }}%</span>
+      </div>
       <p class="text-slate-500 dark:text-slate-400">{{ bytes(task.loaded) }}<span v-if="task.total"> / {{ bytes(task.total) }}</span> · 传输完成后仍需后台处理主图</p>
     </template>
     <p v-if="task.clientError || task.message" class="break-words text-amber-700 dark:text-amber-300">{{ task.clientError || task.message }}<span v-if="task.error_code">（{{ task.error_code }}）</span></p>
@@ -25,6 +28,7 @@
 <script setup>
 import { computed } from 'vue';
 import { taskPresentation } from '@/utils/directUpload.js';
+import UploadProgressBar from '@/components/UploadProgressBar.vue';
 const props = defineProps({ task: { type: Object, required: true }, compact: Boolean });
 defineEmits(['retry', 'cancel', 'confirm', 'reselect']);
 const view = computed(() => taskPresentation(props.task));

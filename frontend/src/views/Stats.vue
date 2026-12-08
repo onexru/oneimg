@@ -3,7 +3,7 @@
     <section class="page-header">
       <div class="page-actions">
         <button type="button" class="soft-button" :disabled="loading" @click="loadStats">
-          <i :class="loading ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
+          <i :class="loading ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
           <span>刷新</span>
         </button>
       </div>
@@ -11,7 +11,7 @@
 
     <!-- 加载态 -->
     <div v-if="loading" class="surface flex flex-col items-center justify-center py-20" role="status">
-      <i class="ri-loader-4-line animate-spin text-3xl text-primary" aria-hidden="true"></i>
+      <i class="ri-loader-4-line icon-spin text-3xl text-primary" aria-hidden="true"></i>
       <p class="mt-3 text-sm text-slate-500 dark:text-slate-400">正在统计…</p>
     </div>
 

@@ -209,7 +209,7 @@
                                             :disabled="tokenGenerating"
                                             @click="generateApiToken"
                                         >
-                                            <i :class="tokenGenerating ? 'ri-loader-4-line animate-spin' : (systemSettings.api_token_configured ? 'ri-refresh-line' : 'ri-key-2-line')" aria-hidden="true"></i>
+                                            <i :class="tokenGenerating ? 'ri-loader-4-line icon-spin' : (systemSettings.api_token_configured ? 'ri-refresh-line' : 'ri-key-2-line')" aria-hidden="true"></i>
                                             <span>{{ tokenGenerating ? '生成中…' : (systemSettings.api_token_configured ? '重新生成' : '生成 Token') }}</span>
                                         </button>
                                     </div>
@@ -249,7 +249,7 @@
                                         :disabled="apiTokenExpirySaving"
                                         @click="saveApiTokenExpiry"
                                     >
-                                        <i :class="apiTokenExpirySaving ? 'ri-loader-4-line animate-spin' : 'ri-save-3-line'" aria-hidden="true"></i>
+                                        <i :class="apiTokenExpirySaving ? 'ri-loader-4-line icon-spin' : 'ri-save-3-line'" aria-hidden="true"></i>
                                         <span>{{ apiTokenExpirySaving ? '保存中…' : '应用到现有凭据' }}</span>
                                     </button>
                                 </div>

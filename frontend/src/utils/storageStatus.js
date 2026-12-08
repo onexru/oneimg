@@ -12,7 +12,7 @@ const STATUS_META = {
   },
   uploading: {
     label: '同步中',
-    icon: 'ri-loader-4-line animate-spin',
+    icon: 'ri-loader-4-line icon-spin',
     badgeClass: 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300',
   },
   success: {

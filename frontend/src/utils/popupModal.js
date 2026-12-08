@@ -253,19 +253,27 @@ class PopupModal {
       
       button.type = 'button';
       
+      // 弹性布局这一层不能省：图标要作为 flex 子项被「块化」，
+      // 旋转才和存储卡片下那个「测试连接」按钮（.soft-button，本身是 inline-flex）一致。
+      // 裸 block 按钮里的 <i> 仍是行内元素，transform 会被忽略。
       const btnStyles = {
-        default: 'px-4 py-2 border border-light-200 dark:border-dark-100 rounded-md text-dark-300 dark:text-light-100 bg-white dark:bg-dark-200 hover:bg-light-100 dark:hover:bg-dark-300 transition-colors',
-        primary: 'px-4 py-2 rounded-md text-white bg-primary hover:bg-primary-dark transition-colors',
-        danger: 'px-4 py-2 rounded-md text-white bg-danger hover:bg-danger/90 transition-colors'
+        default: 'inline-flex items-center justify-center gap-2 px-4 py-2 border border-light-200 dark:border-dark-100 rounded-md text-dark-300 dark:text-light-100 bg-white dark:bg-dark-200 hover:bg-light-100 dark:hover:bg-dark-300 transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+        primary: 'inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md text-white bg-primary hover:bg-primary-dark transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+        danger: 'inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md text-white bg-danger hover:bg-danger/90 transition-colors disabled:cursor-not-allowed disabled:opacity-60'
       };
       button.className = btnStyles[btn.type] || btnStyles.default;
       button.textContent = btn.text;
+      // 每颗按钮自己的「处理中」文案：测试连接要显示「测试中」，
+      // 确认添加显示「处理中…」，不该共用一套。
+      if (btn.busyText) button.dataset.busyText = btn.busyText;
 
       button.addEventListener('click', async () => {
         // 连点防护：慢网络下「确认添加 / 重置密码」被点两下会发两次写请求，
         // 结果是两个同名存储、或两个新密码（后弹的盖掉前一个，用户存的已失效）。
         if (this.state.busy) return;
-        this.setBusy(true);
+        // 谁被点，谁显示处理中：之前这里不传触发按钮，setBusy 一律去点亮
+        // 主按钮，于是点「测试连接」时亮的是「确认添加」，用户以为在提交。
+        this.setBusy(true, button);
         try {
           if (typeof btn.callback !== 'function') {
             this.close();
@@ -290,25 +298,43 @@ class PopupModal {
   }
 
   /**
-   * 提交中状态：禁用底部全部按钮，主操作按钮换成「处理中…」。
-   * 只禁用当前这一轮，结束后恢复；按钮文案单独记录，避免恢复时写错。
+   * 提交中状态：禁用底部全部按钮，只把「触发这一轮的那个按钮」换成
+   * 带转圈图标的处理中文案（没有触发按钮时——例如表单回车提交——退回主按钮）。
+   * 结束后恢复原文案；文案在点下去时记录，避免恢复成别的按钮的字。
+   *
+   * 转圈图标用 .icon-spin：它既绕自身中心、又画的是不对称环。
+   * 直接给 remixicon 的 <i> 加 animate-spin 不行——行内元素上的 transform
+   * 会被忽略；而换成 ri-loader-4-line 字形本身四重对称，转 90° 就回到原样，
+   * 看起来是抖动而不是自转。详见 main.css 里 .icon-spin 的注释。
    */
-  setBusy(busy) {
+  setBusy(busy, trigger) {
     if (!this.footer) return;
     this.state.busy = busy;
     const buttons = [...this.footer.querySelectorAll('button')];
     for (const button of buttons) button.disabled = busy;
     if (busy) {
-      const primary = buttons.find(button => /bg-primary|bg-danger/.test(button.className));
-      if (primary && !primary.dataset.busyLabel) {
-        primary.dataset.busyLabel = primary.textContent.trim();
-        primary.innerHTML = '<i class="ri-loader-4-line animate-spin mr-1" aria-hidden="true"></i>处理中…';
-      }
+      // 已经在显示处理中的按钮保持不动：主按钮点击后会把提交转交给表单，
+      // handleFormSubmit 会再调一次 setBusy(true)，不能让它把标记挪走。
+      if (this.footer.querySelector('button[data-busy-label]')) return;
+      const target = trigger instanceof HTMLElement
+        ? trigger
+        : buttons.find(button => /bg-primary|bg-danger/.test(button.className));
+      if (!target) return;
+      target.dataset.busyLabel = target.textContent.trim();
+      target.classList.add('is-busy');
+      target.setAttribute('aria-busy', 'true');
+      const icon = document.createElement('i');
+      icon.className = 'ri-loader-4-line icon-spin';
+      icon.setAttribute('aria-hidden', 'true');
+      target.textContent = '';
+      target.append(icon, document.createTextNode(target.dataset.busyText || '处理中…'));
     } else {
       const marked = this.footer.querySelector('button[data-busy-label]');
       if (marked) {
         marked.textContent = marked.dataset.busyLabel;
         delete marked.dataset.busyLabel;
+        marked.classList.remove('is-busy');
+        marked.removeAttribute('aria-busy');
       }
     }
   }

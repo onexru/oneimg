@@ -86,7 +86,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-4 dark:border-white/10">
           <p class="text-xs text-slate-500 dark:text-slate-400">留空的项目不会被修改。</p>
           <button type="submit" class="primary-button" :disabled="isUpdatingAccount || !canSubmit">
-            <i v-if="isUpdatingAccount" class="ri-loader-4-line animate-spin" aria-hidden="true"></i>
+            <i v-if="isUpdatingAccount" class="ri-loader-4-line icon-spin" aria-hidden="true"></i>
             <span>{{ isUpdatingAccount ? '保存中…' : '保存修改' }}</span>
           </button>
         </div>

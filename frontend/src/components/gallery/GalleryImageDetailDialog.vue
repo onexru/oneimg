@@ -12,7 +12,7 @@
           {{ replica.bucket_name || replica.bucket_type }}：{{ replica.error || '等待继续删除' }}
         </p>
         <button type="button" class="danger-button mt-2.5 !min-h-0 h-8 px-3 text-xs" :disabled="retrying" @click="retryDeleteImage">
-          <i :class="retrying ? 'ri-loader-4-line animate-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
+          <i :class="retrying ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
           {{ retrying ? '重试中…' : '重试删除' }}
         </button>
       </div>
@@ -35,7 +35,7 @@
           <span class="field-label mb-0"><i class="ri-route-line mr-1" aria-hidden="true"></i>访问链接读取源</span>
           <span class="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-slate-900 dark:text-slate-100">
             <span class="truncate">{{ currentSourceLabel }}</span>
-            <i v-if="isUpdating" class="ri-loader-4-line animate-spin text-slate-400" aria-label="正在设置" aria-hidden="true"></i>
+            <i v-if="isUpdating" class="ri-loader-4-line icon-spin text-slate-400" aria-label="正在设置" aria-hidden="true"></i>
           </span>
         </div>
         <select
