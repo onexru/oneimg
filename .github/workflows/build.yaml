@@ -68,13 +68,13 @@ jobs:
           echo "upx=$U" >> "$GITHUB_OUTPUT"
           echo "UPX 压缩：$U"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10.17.1
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -86,7 +86,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -124,20 +124,23 @@ jobs:
             ext: ".exe"
             archive: zip
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: go.sum
 
+      # 这条会留一行 Node 20 的弃用警告：setup-zig 至今没有 Node 24 版本
+      # （v2.2.1 仍声明 node20，其它同名实现也一样）。GitHub 会强制用 Node 24
+      # 运行它，功能正常，只是提示去不掉 —— 除非改成自己 curl 下载 Zig 压缩包。
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.15.2
 
       - name: 取回前端产物
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -177,7 +180,7 @@ jobs:
       # 镜像由同一份二进制组装（UPX 开启时同样是压缩后的），单独留一份产物给 docker 任务用。
       - name: 上传镜像用二进制
         if: matrix.goos == 'linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: raw-linux-${{ matrix.goarch }}
           path: oneimg
@@ -208,7 +211,7 @@ jobs:
           cd ..
           ls -l "${NAME}."*
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bin-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -223,18 +226,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # 需要完整标签，才能取到标签注解里手写的更新说明。
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           # 只取打包好的发布件，前端产物与镜像用的原始二进制不进 Release。
           pattern: bin-*
           path: artifacts
           merge-multiple: true
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           # 镜像导出包，随 Release 一起提供离线安装方式。
           pattern: docker-*
@@ -269,7 +272,7 @@ jobs:
 
       - name: 建 Release（标签注解）
         if: steps.notes.outputs.from_tag == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.version }}
           name: ${{ needs.prepare.outputs.version }}
@@ -284,7 +287,7 @@ jobs:
 
       - name: 建 Release（自动生成说明）
         if: steps.notes.outputs.from_tag == 'false'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.version }}
           name: ${{ needs.prepare.outputs.version }}
@@ -301,11 +304,11 @@ jobs:
     needs: [prepare, binaries]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       - name: 组装构建上下文
         run: |
@@ -315,26 +318,26 @@ jobs:
           cp -r ca build-context/ca
 
       - name: 取回 linux/amd64 二进制
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: raw-linux-amd64
           path: build-context/linux-amd64
 
       - name: 取回 linux/arm64 二进制
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: raw-linux-arm64
           path: build-context/linux-arm64
 
       - name: 登录 Docker Hub
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: 计算镜像标签
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -343,7 +346,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},value=${{ needs.prepare.outputs.version }}
 
       - name: 编译推送（linux/amd64 + linux/arm64）
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: build-context
           file: build-context/Dockerfile
@@ -380,7 +383,7 @@ jobs:
             ls -lh "${OUT}.tar.gz"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docker-archives
           path: dist/*.tar.gz
