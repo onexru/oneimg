@@ -266,6 +266,51 @@
                                 </div>
                             </div>
 
+                            <!-- PicGo 对接：内置兰空图床（Lsky Pro）v2 兼容接口。
+                                 请求链路复用现有上传与 Token 权限，这里只展示对接参数与配置片段。 -->
+                            <div v-show="activeSettingsTab === 'api'" class="setting-group">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <label class="field-label !mb-0">PicGo 客户端对接</label>
+                                    <button type="button" class="soft-button shrink-0" @click="copyPicgoConfig">
+                                        <i :class="picgoConfigCopied ? 'ri-check-line text-emerald-600 dark:text-emerald-400' : 'ri-file-copy-line'" aria-hidden="true"></i>
+                                        <span>{{ picgoConfigCopied ? '已复制' : '复制 PicGo-Core 配置' }}</span>
+                                    </button>
+                                </div>
+                                <div class="field-hint">
+                                    内置兰空图床（Lsky Pro）v2 兼容上传接口，PicGo 安装 <code>web-uploader</code>（自定义 Web 图床）或 <code>lankong</code> 插件后可直接对接。
+                                </div>
+                                <div class="mt-2 space-y-1.5 rounded-[var(--radius-sm)] border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs leading-5 text-slate-600 dark:border-white/10 dark:bg-slate-950 dark:text-slate-300">
+                                    <div class="flex flex-wrap gap-x-2">
+                                        <span class="shrink-0 text-slate-500 dark:text-slate-400">API 地址</span>
+                                        <code class="break-all">{{ picgoUploadURL }}</code>
+                                    </div>
+                                    <div class="flex flex-wrap gap-x-2">
+                                        <span class="shrink-0 text-slate-500 dark:text-slate-400">POST 参数名</span>
+                                        <code>file</code>
+                                    </div>
+                                    <div class="flex flex-wrap gap-x-2">
+                                        <span class="shrink-0 text-slate-500 dark:text-slate-400">JSON 路径</span>
+                                        <code>data.links.url</code>
+                                    </div>
+                                    <div class="flex flex-wrap gap-x-2">
+                                        <span class="shrink-0 text-slate-500 dark:text-slate-400">自定义请求头</span>
+                                        <code class="break-all">{{ picgoHeaderJSON }}</code>
+                                    </div>
+                                    <div class="flex flex-wrap gap-x-2">
+                                        <span class="shrink-0 text-slate-500 dark:text-slate-400">lankong 插件</span>
+                                        <span>版本选 <code>V2</code>，Server 填 <code class="break-all">{{ picgoOrigin }}</code>，Auth Token 填 <code>Bearer &lt;API Token&gt;</code>；开启 Sync Delete 可同步删除图库中的图片。</span>
+                                    </div>
+                                </div>
+                                <details class="mt-2 rounded-[var(--radius-sm)] border border-slate-200 bg-slate-50 px-3 py-2 dark:border-white/10 dark:bg-slate-950">
+                                    <summary class="cursor-pointer text-xs font-medium text-slate-600 dark:text-slate-300">PicGo-Core 配置片段（~/.picgo/config.json）</summary>
+                                    <pre class="mt-2 overflow-x-auto whitespace-pre text-[11px] leading-5 text-slate-600 dark:text-slate-300">{{ picgoCoreConfig }}</pre>
+                                </details>
+                                <div class="field-hint">
+                                    {{ generatedApiToken ? '配置片段已填入刚生成的 Token，请妥善保管。' : '尚未生成 Token 时配置里以 API Token 占位，请先在上方生成并替换。' }}
+                                    返回的图片链接按 APP_URL 生成绝对地址；上传仍受账号配额、存储与多存储同步设置约束。
+                                </div>
+                            </div>
+
                             <div v-show="activeSettingsTab === 'api'" class="setting-group">
                                 <label class="field-label" for="random-graph-config">随机图范围</label>
                                 <button id="random-graph-config" type="button" class="soft-button w-full sm:w-auto" @click="generateRandomGraph">配置随机图</button>
@@ -283,10 +328,43 @@
                 </div>
 </template>
 <script setup>
-import { computed, inject } from 'vue';
+import { computed, inject, onBeforeUnmount, ref } from 'vue';
 import { settingsContext } from '@/utils/settingsAccess.js';
 import { bytesToGb, gbToBytes } from '@/utils/byteSize.js';
+import { copyToClipboard } from '@/utils/clipboard.js';
+import Message from '@/utils/message.js';
 const { systemSettings, activeSettingsTab, activeSettingsTabLabel, presetBuckets, hasPublicImageDomain, publicImageDomainUnavailable, publicImageDomainInputDisabled, publicImageDomainHint, handleFieldBlur, handleSelectChange, generatedApiToken, tokenGenerating, tokenCopied, copyApiToken, generateApiToken, generateRandomGraph, apiTokenExpiry, apiTokenCustomAmount, apiTokenCustomUnit, apiTokenExpirySaving, apiExpiryPresets, apiTokenExpiryHint, saveApiTokenExpiry } = inject(settingsContext);
+
+// ---- PicGo 对接配置 ----
+// Token 只在刚生成时存在于前端内存，所以配置片段能直接填入的只有那一次；
+// 其他时候用占位符提示用户手动替换，不伪造凭据。
+const picgoOrigin = computed(() => (typeof window !== 'undefined' && window.location?.origin) ? window.location.origin : '');
+const picgoUploadURL = computed(() => `${picgoOrigin.value}/api/v1/upload`);
+const picgoHeaderJSON = computed(() => JSON.stringify({ Authorization: `Bearer ${generatedApiToken.value || '<API Token>'}` }));
+const picgoCoreConfig = computed(() => JSON.stringify({
+    picBed: {
+        current: 'web-uploader',
+        uploader: 'web-uploader',
+        'web-uploader': {
+            url: picgoUploadURL.value,
+            paramName: 'file',
+            jsonPath: 'data.links.url',
+            customHeader: picgoHeaderJSON.value,
+            customBody: '',
+        },
+    },
+}, null, 2));
+const picgoConfigCopied = ref(false);
+let picgoCopiedTimer;
+const copyPicgoConfig = async () => {
+    const ok = await copyToClipboard(picgoCoreConfig.value);
+    if (!ok) { Message.error('复制失败，请手动复制配置'); return; }
+    picgoConfigCopied.value = true;
+    clearTimeout(picgoCopiedTimer);
+    picgoCopiedTimer = setTimeout(() => { picgoConfigCopied.value = false; }, 2000);
+    Message.success('已复制 PicGo-Core 配置');
+};
+onBeforeUnmount(() => { clearTimeout(picgoCopiedTimer); });
 
 // 这些页签有本面板要渲染的表单字段
 const FORM_TABS = ['storage', 'image', 'notifications', 'api'];

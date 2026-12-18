@@ -13,10 +13,10 @@ import (
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	authctrl "oneimg/backend/controllers/auth"
-	usersctrl "oneimg/backend/controllers/users"
 	imagesctrl "oneimg/backend/controllers/images"
 	storagectrl "oneimg/backend/controllers/storage"
 	systemctrl "oneimg/backend/controllers/system"
+	usersctrl "oneimg/backend/controllers/users"
 )
 
 // noDirListingFS 包一层文件系统：把「目录请求」变成不存在。
@@ -153,6 +153,13 @@ func SetupRoutes(frontendFS fs.FS) *gin.Engine {
 		api.GET("/auth/oidc/callback", authctrl.OIDCCallback)
 		api.GET("/auth/cas/login", authctrl.StartCASLogin)
 		api.GET("/auth/cas/callback", authctrl.CASCallback)
+
+		// PicGo 兼容接口：兰空图床（Lsky Pro）v2 风格的上传与删除。
+		// 供 PicGo 的 web-uploader / lankong 插件直接对接；鉴权与权限仍走
+		// OneImg 的 API Token，LskyCompat 必须包在 AuthMiddleware 外层，
+		// 才能把鉴权失败也翻译成 Lsky 的 {status:false,message,data:{}}。
+		api.POST("/v1/upload", imagesctrl.LskyCompat(), middlewares.AuthMiddleware(), imagesctrl.UploadImage)
+		api.DELETE("/v1/images/:id", imagesctrl.LskyCompat(), middlewares.AuthMiddleware(), imagesctrl.DeleteImage)
 
 		// 需登录
 		auth := api.Group("")

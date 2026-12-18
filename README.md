@@ -376,8 +376,8 @@ API Token（`Authorization: Bearer oi_...`）只能访问下表中的接口，�
 | scope | 覆盖的接口 |
 |---|---|
 | `image:read` | 图片列表与详情、`/api/user/status`、`/api/uploadConfig`、`/api/buckets/list`、`/api/tags` |
-| `upload:write` | `POST /api/upload`、`/api/upload/images`、`/api/images/upload`、`/api/images/url` |
-| `image:delete` | `DELETE /api/images/:id`、`POST /api/images/batch-delete` |
+| `upload:write` | `POST /api/upload`、`/api/upload/images`、`/api/images/upload`、`/api/images/url`、`/api/v1/upload` |
+| `image:delete` | `DELETE /api/images/:id`、`DELETE /api/v1/images/:id`、`POST /api/images/batch-delete` |
 
 两点需要注意：
 
@@ -515,6 +515,79 @@ curl -X POST "$HOST/api/upload/images" \
 **并发与退避**：服务端同时只处理 `UPLOAD_SLOTS`（默认 2）个上传请求；槽位占满时会先排队
 最多 5 秒，仍未拿到才返回 429。脚本化批量上传请按 `Retry-After` 退避重试（例如 2 秒后
 重试 1~3 次），不要立即重发；确实需要更高并发再调 `UPLOAD_SLOTS`。
+
+#### PicGo 客户端对接（Lsky Pro v2 兼容接口）
+
+为了让 PicGo（含 PicGo-Core、Typora / VS Code 的 PicGo 上传）开箱可用，服务端内置了兰空图床（Lsky Pro）v2 风格的兼容接口，PicGo 侧直接使用现成插件即可，无需安装 OneImg 专用插件：
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/v1/upload` | 上传图片。`multipart/form-data`，文件字段 `file`（也兼容 `images[]` / `images`）；鉴权 `Authorization: Bearer <API Token>`；仍可选传 `folder_id`、`tags` |
+| `DELETE /api/v1/images/:id` | 删除图片，供 lankong 插件的「Sync Delete」调用；Token 需具备 `image:delete` |
+
+上传成功响应（HTTP 200，`links.url` 为按 `APP_URL` 补全的绝对地址直接可用）：
+
+```json
+{
+  "status": true,
+  "message": "上传成功",
+  "data": {
+    "key": 128,
+    "name": "xxx",
+    "pathname": "uploads/2026/11/xxx.webp",
+    "origin_name": "xxx.webp",
+    "size": 50,
+    "mimetype": "image/webp",
+    "extension": "webp",
+    "md5": "",
+    "sha1": "",
+    "links": {
+      "url": "https://img.example.com/uploads/2026/11/xxx.webp",
+      "thumbnail_url": "https://img.example.com/uploads/2026/11/thumbnails/xxx.webp",
+      "html": "...",
+      "bbcode": "[img]https://img.example.com/uploads/2026/11/xxx.webp[/img]",
+      "markdown": "![xxx.webp](https://img.example.com/uploads/2026/11/xxx.webp)",
+      "markdown_with_link": "...",
+      "delete_url": ""
+    }
+  }
+}
+```
+
+失败时沿用 Lsky 约定：HTTP 200 + `{"status": false, "message": "具体原因", "data": {}}`（鉴权失败、格式/尺寸超限、配额不足、上传并发繁忙等都会把原因写进 `message`）。上传内部完全复用 OneImg 的账号配额、存储源与多存储同步链路，与其他上传接口行为一致。
+
+**PicGo 桌面端配置（任选一种插件）**
+
+1. `web-uploader`（自定义 Web 图床）：
+   - API 地址：`https://img.example.com/api/v1/upload`
+   - POST 参数名：`file`
+   - JSON 路径：`data.links.url`
+   - 自定义请求头：`{"Authorization": "Bearer <API Token>"}`
+2. `lankong`（兰空图床插件）：
+   - Lsky Pro Version：`V2`
+   - Server：`https://img.example.com`（末尾不要带 `/`）
+   - Auth Token：`Bearer <API Token>`
+   - 需要同步删除时开启 Sync Delete（调用 `DELETE /api/v1/images/:id`）
+
+**PicGo-Core / 命令行配置**（`~/.picgo/config.json`）：
+
+```json
+{
+  "picBed": {
+    "current": "web-uploader",
+    "uploader": "web-uploader",
+    "web-uploader": {
+      "url": "https://img.example.com/api/v1/upload",
+      "paramName": "file",
+      "jsonPath": "data.links.url",
+      "customHeader": "{\"Authorization\":\"Bearer oi_xxxxxxxx\"}",
+      "customBody": ""
+    }
+  }
+}
+```
+
+> 把示例域名与 Token 换成自己的即可。`APP_URL` 必须是对外可访问的地址，否则返回的图片链接会以 `http://localhost:8080` 开头。后台「系统设置 → API」页签也提供了同样的对接参数与一键复制配置片段。
 
 #### URL 远程上传（`POST /api/images/url`）
 

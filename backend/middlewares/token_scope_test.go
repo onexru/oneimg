@@ -28,6 +28,12 @@ func TestTokenRouteScope(t *testing.T) {
 		{http.MethodGet, "/api/images", "image:read"},
 		{http.MethodPost, "/api/upload/images", "upload:write"},
 		{http.MethodPost, "/api/images/url", "upload:write"},
+		// PicGo 兼容接口：上传沿用 upload:write，删除沿用 image:delete。
+		{http.MethodPost, "/api/v1/upload", "upload:write"},
+		{http.MethodDelete, "/api/v1/images/409", "image:delete"},
+		{http.MethodDelete, "/api/v1/images/abc", ""},
+		{http.MethodDelete, "/api/v1/images/409/tags", ""},
+		{http.MethodGet, "/api/v1/upload", ""},
 
 		// 未开放的操作仍然拦在中间件。
 		{http.MethodPut, "/api/images/409/access-source", ""},

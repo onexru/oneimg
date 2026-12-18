@@ -88,7 +88,10 @@ func parseAPIToken(header string) (string,bool) {
 // 不能只判前缀：/api/images/tag、/api/images/tags 是删标签的入口，
 // 归 image:tag:delete 管，用 image:delete 的 token 不该顺手把标签也删掉。
 func imageIDPath(path string) bool {
- rest:=strings.TrimPrefix(path,"/api/images/")
+ return prefixedImageIDPath("/api/images/",path)
+}
+func prefixedImageIDPath(prefix,path string) bool {
+ rest:=strings.TrimPrefix(path,prefix)
  if rest==path || rest=="" { return false }
  for _,r:=range rest { if r<'0' || r>'9' { return false } }
  return true
@@ -101,11 +104,14 @@ func tokenRouteScope(method,path string) string {
  if method==http.MethodPost {
   switch path {
    case "/api/upload","/api/upload/images","/api/images/upload","/api/images/url":return "upload:write"
+   // PicGo 兼容接口（Lsky Pro v2 风格）复用上传权限。
+   case "/api/v1/upload":return "upload:write"
    // 批量删除走 POST（反代会丢 DELETE 的 body），scope 与单张删除一致。
    case "/api/images/batch-delete":return "image:delete"
   }
  }
- if method==http.MethodDelete && imageIDPath(path) { return "image:delete" }
+ // /api/v1/images/:id 是 lankong 插件 Sync Delete 调用的删除接口。
+ if method==http.MethodDelete && (imageIDPath(path) || prefixedImageIDPath("/api/v1/images/",path)) { return "image:delete" }
  return ""
 }
 func RequirePermission(required string) gin.HandlerFunc {
