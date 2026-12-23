@@ -154,10 +154,11 @@ class PopupModal {
     this.content.innerHTML = '';
     const form = document.createElement('form');
     form.className = 'space-y-4';
-    
-    form.method = 'post';
-    form.action = location.pathname;
-    
+
+    // 不给表单设置 method/action：这里所有提交都由 JS 发起，绝不能让它能原生
+    // 提交。以前写的是 method=post + action=location.pathname，一旦某个浏览器
+    // 扩展/密码管理器或隐式提交真的执行了原生提交，就会把表单数据 POST 到当前
+    // 页面路径（例如 /buckets），没有对应路由，直接 405。
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -280,9 +281,9 @@ class PopupModal {
             return;
           }
           await btn.callback(this, this.state.formData);
-          // 有的主按钮只是把提交转交给表单（dispatchEvent('submit')），真正的
-          // 请求在 handleFormSubmit 里。必须等它结束才解锁，否则按钮会在请求
-          // 发出前就恢复可点，连点防护就白做了。
+          // 有的主按钮只是把提交转交给表单（submitForm()），真正的请求在
+          // handleFormSubmit 里。必须等它结束才解锁，否则按钮会在请求发出前
+          // 就恢复可点，连点防护就白做了。
           if (this.state.pending) await this.state.pending;
         } catch (error) {
           // 回调里已经给过用户提示的居多；这里只兜住未处理的异常，别让它变成
@@ -342,7 +343,7 @@ class PopupModal {
   /**
    * 表单提交入口。按钮点击（含 Enter 转成的点击）最终都会走到这里，
    * 所以「正在提交」的去重放在这一层：同一轮重复触发直接复用同一个 Promise，
-   * 不会因为「按钮回调里再 dispatch submit」这种嵌套调用把自己锁死。
+   * 不会因为「按钮回调里再调用 submitForm」这种嵌套调用把自己锁死。
    */
   async handleFormSubmit() {
     const submit = this.config.formSubmit;
@@ -361,6 +362,16 @@ class PopupModal {
       }
     })();
     return this.state.pending;
+  }
+
+  /**
+   * 主动提交表单。底部按钮回调统一调用它，不要再 dispatchEvent('submit')：
+   * `new Event('submit', { bubbles: true })` 默认 cancelable=false，监听器里的
+   * preventDefault() 无法取消默认行为；一旦宿主环境把 submit 事件当作原生
+   * 提交执行，表单就会把字段 POST 到当前页面路径（405）。
+   */
+  submitForm() {
+    return this.handleFormSubmit();
   }
 
   open() {

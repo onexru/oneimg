@@ -266,7 +266,7 @@ const handleUpdateTag = (tag) => {
         text: '保存',
         type: 'primary',
         callback: instance => {
-          instance.content.querySelector('form')?.requestSubmit();
+          instance.submitForm();
         },
       },
     ],

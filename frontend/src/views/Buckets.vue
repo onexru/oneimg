@@ -265,9 +265,7 @@ const AddBucketModal = () => {
         text: '确认添加',
         type: 'primary',
         callback: (modal) => {
-          modal.content.querySelector('form').dispatchEvent(
-            new Event('submit', { bubbles: true })
-          );
+          modal.submitForm();
         }
       }
     ]
@@ -347,9 +345,7 @@ const UpdateBucketModal = (bucket) => {
         text: '确认更新',
         type: 'primary',
         callback: (modal) => {
-          modal.content.querySelector('form').dispatchEvent(
-            new Event('submit', { bubbles: true })
-          );
+          modal.submitForm();
         }
       }
     ]

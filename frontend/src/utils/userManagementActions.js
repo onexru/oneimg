@@ -86,9 +86,7 @@ function openCreateModal() {
         text: '创建',
         type: 'primary',
         callback: (modal) => {
-          modal.content.querySelector('form').dispatchEvent(
-            new Event('submit', { bubbles: true })
-          )
+          modal.submitForm()
         },
       },
     ],
