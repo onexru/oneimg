@@ -110,9 +110,26 @@ func IsSettingsSensitiveKey(key string) bool {
 
 const ConfiguredStatus = ""
 
+// settingSecretState 返回敏感字段是否已配置、以及密文能否用当前密钥解开。
+// 与存储配置一致：解不开时仍视为「已配置」（保存时留空不会覆盖），但额外标记
+// <字段>_unreadable，前端提示管理员重新填写。
+func settingSecretState(value string) (configured, unreadable bool) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return false, false
+	}
+	if IsEncryptedValue(trimmed) {
+		if _, err := decryptString(trimmed); err != nil {
+			return true, true
+		}
+	}
+	return true, false
+}
+
 func SanitizeSettingsForResponse(setting models.Settings) map[string]any {
+	tgConfigured, tgUnreadable := settingSecretState(setting.TGBotToken)
 	tgBotTokenStatus := ""
-	if strings.TrimSpace(setting.TGBotToken) != "" {
+	if tgConfigured {
 		tgBotTokenStatus = ConfiguredStatus
 	}
 
@@ -120,16 +137,19 @@ func SanitizeSettingsForResponse(setting models.Settings) map[string]any {
 	if strings.TrimSpace(setting.APITokenHash) != "" {
 		apiTokenStatus = ConfiguredStatus
 	}
+	oidcConfigured, oidcUnreadable := settingSecretState(setting.OIDCClientSecret)
 	oidcClientSecretStatus := ""
-	if strings.TrimSpace(setting.OIDCClientSecret) != "" {
+	if oidcConfigured {
 		oidcClientSecretStatus = ConfiguredStatus
 	}
+	turnstileConfigured, turnstileUnreadable := settingSecretState(setting.TurnstileSecret)
 	turnstileSecretStatus := ""
-	if strings.TrimSpace(setting.TurnstileSecret) != "" {
+	if turnstileConfigured {
 		turnstileSecretStatus = ConfiguredStatus
 	}
+	cloudflareConfigured, cloudflareUnreadable := settingSecretState(setting.CloudflareAPIToken)
 	cloudflareAPITokenStatus := ""
-	if strings.TrimSpace(setting.CloudflareAPIToken) != "" {
+	if cloudflareConfigured {
 		cloudflareAPITokenStatus = ConfiguredStatus
 	}
 
@@ -147,13 +167,16 @@ func SanitizeSettingsForResponse(setting models.Settings) map[string]any {
 		"verify_method_effective":         verifypolicy.EffectiveMethod(setting),
 		"turnstile_site_key":              setting.TurnstileSiteKey,
 		"turnstile_secret_key":            turnstileSecretStatus,
-		"turnstile_secret_key_configured": strings.TrimSpace(setting.TurnstileSecret) != "",
+		"turnstile_secret_key_configured": turnstileConfigured,
+		"turnstile_secret_key_unreadable": turnstileUnreadable,
 		"cloudflare_api_token":            cloudflareAPITokenStatus,
-		"cloudflare_api_token_configured": strings.TrimSpace(setting.CloudflareAPIToken) != "",
+		"cloudflare_api_token_configured": cloudflareConfigured,
+		"cloudflare_api_token_unreadable": cloudflareUnreadable,
 		"cloudflare_account_id":           setting.CloudflareAccountID,
 		"cappow_difficulty":               setting.CappowDifficulty,
 		"tg_bot_token":                    tgBotTokenStatus,
-		"tg_bot_token_configured":         strings.TrimSpace(setting.TGBotToken) != "",
+		"tg_bot_token_configured":         tgConfigured,
+		"tg_bot_token_unreadable":         tgUnreadable,
 		"tg_receivers":                    setting.TGReceivers,
 		"tg_notice_text":                  setting.TGNoticeText,
 		"start_api":                       setting.StartAPI,
@@ -170,7 +193,8 @@ func SanitizeSettingsForResponse(setting models.Settings) map[string]any {
 		"oidc_issuer":                     setting.OIDCIssuer,
 		"oidc_client_id":                  setting.OIDCClientID,
 		"oidc_client_secret":              oidcClientSecretStatus,
-		"oidc_client_secret_configured":   strings.TrimSpace(setting.OIDCClientSecret) != "",
+		"oidc_client_secret_configured":   oidcConfigured,
+		"oidc_client_secret_unreadable":   oidcUnreadable,
 		"oidc_redirect_url":               setting.OIDCRedirectURL,
 		"oidc_scopes":                     setting.OIDCScopes,
 		"oidc_username_claim":             setting.OIDCUsernameClaim,
@@ -481,17 +505,6 @@ func decryptWithSecret(cipherText, secret string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(strings.TrimSpace(secret)))
 	return decryptRawWithKey(raw, sum[:])
-}
-
-// countDecryptable 统计给定密文中能被指定密钥解开的数量。
-func countDecryptable(cipherTexts []string, secret string) int {
-	ok := 0
-	for _, text := range cipherTexts {
-		if _, err := decryptWithSecret(text, secret); err == nil {
-			ok++
-		}
-	}
-	return ok
 }
 
 // decryptUsingCurrentKey 只用当前密钥解密，用于判断某个密文是否已完成重加密。

@@ -46,11 +46,11 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 	if err != nil {
 		return fmt.Errorf("读取配置密钥指纹失败: %w", err)
 	}
-	cipherTexts, encryptedStorage, err := scanEncryptedState(db)
+	fields, encryptedStorage, err := scanEncryptedState(db)
 	if err != nil {
 		return fmt.Errorf("检查加密配置失败: %w", err)
 	}
-	count := len(cipherTexts)
+	count := len(fields)
 
 	// 环境变量 / .env 中的 CONFIG_SECRET 会覆盖 data/.config_secret。升级时如果
 	// 启动配置里残留了另一把密钥（比如旧 .env 或编排文件里写死的值），就会出现
@@ -64,11 +64,11 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 			if stored != "" {
 				currentWorks = stored == current
 			} else if count > 0 {
-				currentWorks = countDecryptable(cipherTexts, currentSecret) > 0
+				currentWorks = countDecryptable(fields, currentSecret) > 0
 			}
 			persistedWorks := stored == config.KeyFingerprintOf(persisted)
 			if !persistedWorks && stored == "" && count > 0 {
-				persistedWorks = countDecryptable(cipherTexts, persisted) > 0
+				persistedWorks = countDecryptable(fields, persisted) > 0
 			}
 			if !currentWorks && persistedWorks {
 				oldSource := strings.TrimSpace(config.App.ConfigSecretSource)
@@ -81,10 +81,7 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 		}
 	}
 
-	okCount := 0
-	if count > 0 {
-		okCount = countDecryptable(cipherTexts, config.CurrentConfigSecret())
-	}
+	okCount, badFields := evaluateDecryptable(fields, config.CurrentConfigSecret())
 
 	// 首次记录指纹（新库，或从没有指纹的旧版本升级）。
 	if stored == "" {
@@ -95,12 +92,10 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 			return writeSystemMeta(db, configKeyFPMetaKey, current)
 		}
 		if okCount > 0 {
-			if okCount < count {
-				log.Printf("⚠️ 数据库中有 %d 项密文无法用当前密钥解开（共 %d 项），其余正常；对应字段会标记为无法解密，请到后台重新填写保存", count-okCount, count)
-			}
-			return acceptCurrentKey(db, current, cipherTexts, okCount)
+			logUndecryptableFields(badFields, count)
+			return acceptCurrentKey(db, current, count, okCount)
 		}
-		return adoptLegacyKeyOrFail(db, "（旧版本未记录）", current, encryptedStorage, cipherTexts)
+		return adoptLegacyKeyOrFail(db, "（旧版本未记录）", current, encryptedStorage)
 	}
 
 	if stored == current {
@@ -112,8 +107,11 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 				log.Printf("⚠️ 检测到旧配置密钥，但部分密文无法重加密：%v", err)
 			} else if rewritten > 0 {
 				log.Printf("🔐 已将 %d 项旧密钥密文重新加密为当前密钥", rewritten)
+				// 重加密后重新统计仍解不开的字段
+				okCount, badFields = evaluateDecryptable(fields, config.CurrentConfigSecret())
 			}
 		}
+		logUndecryptableFields(badFields, count)
 		return nil
 	}
 
@@ -121,10 +119,8 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 	// 数据库从备份恢复）：按当前密钥继续并更新指纹，不误停。
 	if okCount > 0 {
 		log.Printf("⚠️ 数据库记录的密钥指纹 %s 与当前 %s 不一致，但已有 %d/%d 项密文可由当前密钥解开，按当前密钥继续并更新指纹", stored, current, okCount, count)
-		if okCount < count {
-			log.Printf("⚠️ 仍有 %d 项密文无法解开，对应字段会标记为无法解密，请到后台重新填写保存", count-okCount)
-		}
-		return acceptCurrentKey(db, current, cipherTexts, okCount)
+		logUndecryptableFields(badFields, count)
+		return acceptCurrentKey(db, current, count, okCount)
 	}
 
 	// 库里没有任何密钥相关数据时可以直接换钥。
@@ -132,15 +128,24 @@ func EnsureConfigKeyReady(db *gorm.DB) error {
 		log.Printf("🔐 数据库中没有密钥相关数据，配置密钥指纹由 %s 更新为 %s", stored, current)
 		return writeSystemMeta(db, configKeyFPMetaKey, current)
 	}
-	return adoptLegacyKeyOrFail(db, stored, current, encryptedStorage, cipherTexts)
+	return adoptLegacyKeyOrFail(db, stored, current, encryptedStorage)
+}
+
+// logUndecryptableFields 把解不开的字段直接点名，方便到后台对应位置重填。
+func logUndecryptableFields(bad []string, total int) {
+	if len(bad) == 0 {
+		return
+	}
+	log.Printf("⚠️ 以下 %d 项密文无法用当前密钥解开（共 %d 项密文），其余配置正常；请在后台对应位置重新填写保存：%s",
+		len(bad), total, strings.Join(bad, "、"))
 }
 
 // acceptCurrentKey 记录当前密钥指纹，并在存在旧密钥时顺手把旧密文重加密。
-func acceptCurrentKey(db *gorm.DB, current string, cipherTexts []string, okCount int) error {
+func acceptCurrentKey(db *gorm.DB, current string, total, okCount int) error {
 	if err := writeSystemMeta(db, configKeyFPMetaKey, current); err != nil {
 		return err
 	}
-	if config.HasLegacyConfigSecrets() && okCount < len(cipherTexts) {
+	if config.HasLegacyConfigSecrets() && okCount < total {
 		rewritten, err := rekeyEncryptedValues(db)
 		if err != nil {
 			log.Printf("⚠️ 检测到旧配置密钥，但部分密文无法重加密：%v", err)
@@ -152,7 +157,7 @@ func acceptCurrentKey(db *gorm.DB, current string, cipherTexts []string, okCount
 }
 
 // adoptLegacyKeyOrFail 在指纹不匹配时尝试用旧密钥重加密；无旧密钥可用则报错退出。
-func adoptLegacyKeyOrFail(db *gorm.DB, stored, current string, encryptedStorage bool, cipherTexts []string) error {
+func adoptLegacyKeyOrFail(db *gorm.DB, stored, current string, encryptedStorage bool) error {
 	if config.HasLegacyConfigSecrets() {
 		rewritten, err := rekeyEncryptedValues(db)
 		if err == nil {
@@ -231,22 +236,33 @@ func writeSystemMeta(db *gorm.DB, key, value string) error {
 	}).Create(&meta).Error
 }
 
+// encryptedField 记录一条 enc:v1 密文及其所在位置，便于启动日志直接列出
+// 哪些字段无法解密，不用管理员逐个存储去试探。
+type encryptedField struct {
+	where  string
+	cipher string
+}
+
 // scanEncryptedState 收集数据库里全部 enc:v1 密文（用于逐条试解，避免只抽一条
 // 恰好抽到历史残留密文而误判整库密钥不匹配），同时读取「加密存储」开关：
 // 开启时即使没有数据库密文，密钥仍然影响图片文件。
-func scanEncryptedState(db *gorm.DB) (secrets []string, encryptedStorage bool, err error) {
+func scanEncryptedState(db *gorm.DB) (fields []encryptedField, encryptedStorage bool, err error) {
 	var buckets []models.Buckets
 	if err = db.Select("id", "config").Find(&buckets).Error; err != nil {
 		return nil, false, err
 	}
 	for _, bucket := range buckets {
+		label := fmt.Sprintf("存储源 #%d", bucket.Id)
+		if strings.TrimSpace(bucket.Name) != "" {
+			label += "「" + strings.TrimSpace(bucket.Name) + "」"
+		}
 		for key, value := range bucket.Config {
 			if !IsBucketSensitiveKey(key) {
 				continue
 			}
 			text := strings.TrimSpace(toString(value))
 			if IsEncryptedValue(text) {
-				secrets = append(secrets, text)
+				fields = append(fields, encryptedField{where: label + "." + key, cipher: text})
 			}
 		}
 	}
@@ -258,16 +274,33 @@ func scanEncryptedState(db *gorm.DB) (secrets []string, encryptedStorage bool, e
 		return nil, false, result.Error
 	}
 	if result.RowsAffected == 0 {
-		return secrets, false, nil
+		return fields, false, nil
 	}
 	encryptedStorage = row.EncryptedStorage
-	for _, value := range settingsSecretValues(&row) {
+	for i, value := range settingsSecretValues(&row) {
 		text := strings.TrimSpace(value)
 		if IsEncryptedValue(text) {
-			secrets = append(secrets, text)
+			fields = append(fields, encryptedField{where: "系统设置." + settingsSecretColumns()[i], cipher: text})
 		}
 	}
-	return secrets, encryptedStorage, nil
+	return fields, encryptedStorage, nil
+}
+
+// evaluateDecryptable 用指定密钥逐条试解，返回能解开/无法解开的字段位置。
+func evaluateDecryptable(fields []encryptedField, secret string) (ok int, bad []string) {
+	for _, field := range fields {
+		if _, err := decryptWithSecret(field.cipher, secret); err == nil {
+			ok++
+			continue
+		}
+		bad = append(bad, field.where)
+	}
+	return ok, bad
+}
+
+func countDecryptable(fields []encryptedField, secret string) int {
+	ok, _ := evaluateDecryptable(fields, secret)
+	return ok
 }
 
 func settingsSecretValues(row *models.Settings) []string {

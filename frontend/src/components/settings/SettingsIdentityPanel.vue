@@ -39,8 +39,8 @@
         </div>
         <div class="setting-group md:col-span-2">
           <label class="field-label" for="oidc_client_secret">Client Secret</label>
-          <input id="oidc_client_secret" v-model="systemSettings.oidc_client_secret" type="password" class="input-modern" :placeholder="systemSettings.oidc_client_secret_configured ? '已配置，留空表示不修改' : '未配置，请输入 Client Secret'" autocomplete="new-password" @blur="handleFieldBlur('oidc_client_secret', systemSettings.oidc_client_secret)" />
-          <div class="field-hint">{{ systemSettings.oidc_client_secret_configured ? '已配置，留空表示不修改' : '启用 OIDC 登录前必须配置' }}</div>
+          <input id="oidc_client_secret" v-model="systemSettings.oidc_client_secret" type="password" class="input-modern" :placeholder="systemSettings.oidc_client_secret_unreadable ? '原配置无法解密，请重新填写' : (systemSettings.oidc_client_secret_configured ? '已配置，留空表示不修改' : '未配置，请输入 Client Secret')" autocomplete="new-password" @blur="handleFieldBlur('oidc_client_secret', systemSettings.oidc_client_secret)" />
+          <div class="field-hint">{{ systemSettings.oidc_client_secret_unreadable ? '配置密钥已变更，原值无法解密；请重新填写 Client Secret 并保存' : (systemSettings.oidc_client_secret_configured ? '已配置，留空表示不修改' : '启用 OIDC 登录前必须配置') }}</div>
         </div>
         <div class="setting-group">
           <label class="field-label" for="oidc_scopes">Scopes</label>

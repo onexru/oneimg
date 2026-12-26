@@ -99,8 +99,8 @@
                             <div v-show="activeSettingsTab === 'notifications'" class="grid gap-4 md:grid-cols-2 md:gap-5">
                                 <div class="setting-group">
                                     <label class="field-label" for="tg_bot_token">TG Bot Token</label>
-                                    <input id="tg_bot_token" v-model="systemSettings.tg_bot_token" type="text" class="input-modern" :placeholder="systemSettings.tg_bot_token_configured ? '已配置，留空表示不修改' : '未配置，请输入 Bot Token'" @blur="handleFieldBlur('tg_bot_token', systemSettings.tg_bot_token)" />
-                                    <div class="field-hint">{{ systemSettings.tg_bot_token_configured ? '已配置，留空表示不修改' : '发送 Telegram 通知时必填' }}</div>
+                                    <input id="tg_bot_token" v-model="systemSettings.tg_bot_token" type="text" class="input-modern" :placeholder="systemSettings.tg_bot_token_unreadable ? '原配置无法解密，请重新填写' : (systemSettings.tg_bot_token_configured ? '已配置，留空表示不修改' : '未配置，请输入 Bot Token')" @blur="handleFieldBlur('tg_bot_token', systemSettings.tg_bot_token)" />
+                                    <div class="field-hint">{{ systemSettings.tg_bot_token_unreadable ? '配置密钥已变更，原值无法解密；请重新填写 Bot Token 并保存' : (systemSettings.tg_bot_token_configured ? '已配置，留空表示不修改' : '发送 Telegram 通知时必填') }}</div>
                                 </div>
                                 <div class="setting-group">
                                     <label class="field-label" for="tg_receivers">TG 通知接收者</label>

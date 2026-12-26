@@ -46,13 +46,13 @@
       </div>
       <div class="setting-group">
         <label class="field-label" for="turnstile_secret_key">Turnstile 密钥 (Secret Key)</label>
-        <input id="turnstile_secret_key" v-model="systemSettings.turnstile_secret_key" type="password" class="input-modern" :placeholder="systemSettings.turnstile_secret_key_configured ? '已配置，留空表示不修改' : '未配置，请输入 Secret Key'" autocomplete="new-password" @blur="handleFieldBlur('turnstile_secret_key', systemSettings.turnstile_secret_key)" />
-        <div class="field-hint">{{ systemSettings.turnstile_secret_key_configured ? '已配置，留空表示不修改' : '保存时通过 Cloudflare siteverify 校验有效性' }}</div>
+        <input id="turnstile_secret_key" v-model="systemSettings.turnstile_secret_key" type="password" class="input-modern" :placeholder="systemSettings.turnstile_secret_key_unreadable ? '原配置无法解密，请重新填写' : (systemSettings.turnstile_secret_key_configured ? '已配置，留空表示不修改' : '未配置，请输入 Secret Key')" autocomplete="new-password" @blur="handleFieldBlur('turnstile_secret_key', systemSettings.turnstile_secret_key)" />
+        <div class="field-hint">{{ systemSettings.turnstile_secret_key_unreadable ? '配置密钥已变更，原值无法解密；请重新填写 Secret Key 并保存' : (systemSettings.turnstile_secret_key_configured ? '已配置，留空表示不修改' : '保存时通过 Cloudflare siteverify 校验有效性') }}</div>
       </div>
       <div class="setting-group">
         <label class="field-label" for="cloudflare_api_token">Cloudflare API Token（Turnstile:Read）</label>
-        <input id="cloudflare_api_token" v-model="systemSettings.cloudflare_api_token" type="password" class="input-modern" :placeholder="systemSettings.cloudflare_api_token_configured ? '已配置，留空表示不修改' : '未配置，请输入 API Token'" autocomplete="new-password" @blur="handleFieldBlur('cloudflare_api_token', systemSettings.cloudflare_api_token)" />
-        <div class="field-hint">{{ systemSettings.cloudflare_api_token_configured ? '已配置，留空表示不修改' : '保存公钥时校验用，权限：Account → Turnstile → Read' }}</div>
+        <input id="cloudflare_api_token" v-model="systemSettings.cloudflare_api_token" type="password" class="input-modern" :placeholder="systemSettings.cloudflare_api_token_unreadable ? '原配置无法解密，请重新填写' : (systemSettings.cloudflare_api_token_configured ? '已配置，留空表示不修改' : '未配置，请输入 API Token')" autocomplete="new-password" @blur="handleFieldBlur('cloudflare_api_token', systemSettings.cloudflare_api_token)" />
+        <div class="field-hint">{{ systemSettings.cloudflare_api_token_unreadable ? '配置密钥已变更，原值无法解密；请重新填写 API Token 并保存' : (systemSettings.cloudflare_api_token_configured ? '已配置，留空表示不修改' : '保存公钥时校验用，权限：Account → Turnstile → Read') }}</div>
       </div>
       <div class="setting-group">
         <label class="field-label" for="cloudflare_account_id">Cloudflare 账号 ID</label>
