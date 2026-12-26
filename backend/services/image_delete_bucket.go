@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
+	"log"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 	"path/filepath"
@@ -13,6 +14,15 @@ import (
 // DeleteImageReplicas keeps local canonical bytes until all remote deletes have
 // succeeded. Operation serialization is shared with the durable sync worker.
 func DeleteImageReplicas(ctx context.Context, image models.Image) error {
+	return deleteImageReplicas(ctx, image, false)
+}
+
+// ForceDeleteImageReplicas 强制删除：跳过远端删除，仍清理副本记录并释放配额。
+func ForceDeleteImageReplicas(ctx context.Context, image models.Image) error {
+	return deleteImageReplicas(ctx, image, true)
+}
+
+func deleteImageReplicas(ctx context.Context, image models.Image, force bool) error {
 	if err := acquireStorageOperation(ctx, &storageReplicaOperationMu); err != nil {
 		return err
 	}
@@ -21,10 +31,20 @@ func DeleteImageReplicas(ctx context.Context, image models.Image) error {
 	if db == nil || db.DB == nil {
 		return errors.New("database is not initialized")
 	}
-	return deleteImageReplicasIncremental(ctx, db.DB, image, deleteReplicaArtifact)
+	return deleteImageReplicasIncremental(ctx, db.DB, image, deleteReplicaArtifact, force)
 }
 
 func DeleteBucketReplicas(ctx context.Context, bucket models.Buckets) error {
+	return deleteBucketReplicas(ctx, bucket, false)
+}
+
+// ForceDeleteBucketReplicas 强制删除存储源时使用：跳过远端删除，直接清除
+// 副本记录，让存储源配置与关联记录可以被移除（远端文件残留为孤立文件）。
+func ForceDeleteBucketReplicas(ctx context.Context, bucket models.Buckets) error {
+	return deleteBucketReplicas(ctx, bucket, true)
+}
+
+func deleteBucketReplicas(ctx context.Context, bucket models.Buckets, force bool) error {
 	storageReplicaOperationMu.Lock()
 	defer storageReplicaOperationMu.Unlock()
 	if bucket.Type == "default" {
@@ -39,6 +59,9 @@ func DeleteBucketReplicas(ctx context.Context, bucket models.Buckets) error {
 		return err
 	}
 	var failures []error
+	if force {
+		log.Printf("强制删除存储源 %d：跳过远端文件删除，仅清理副本记录与配额", bucket.Id)
+	}
 	for i := range replicas {
 		r := &replicas[i]
 		var image models.Image
@@ -71,10 +94,12 @@ func DeleteBucketReplicas(ctx context.Context, bucket models.Buckets) error {
 			if r.Metadata[key] == true {
 				continue
 			}
-			if err := deleteReplicaArtifact(ctx, image, bucket, *r, thumb); err != nil {
-				failures = append(failures, fmt.Errorf("delete replica %d: %w", r.ID, err))
-				failed = true
-				continue
+			if !force {
+				if err := deleteReplicaArtifact(ctx, image, bucket, *r, thumb); err != nil {
+					failures = append(failures, fmt.Errorf("delete replica %d: %w", r.ID, err))
+					failed = true
+					continue
+				}
 			}
 			if err := recordDeletedArtifact(db.DB, bucket, r, thumb); err != nil {
 				failures = append(failures, err)

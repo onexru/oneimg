@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"gorm.io/gorm"
+	"log"
 	"oneimg/backend/database"
 	"oneimg/backend/models"
 )
 
 // Deletion never transitions to the synchronization worker's retryable failed
 // state. Persist the fence before touching bytes, including after a restart.
-func deleteImageReplicasIncremental(ctx context.Context, db *gorm.DB, image models.Image, deleteArtifact func(context.Context, models.Image, models.Buckets, models.ImageStorage, bool) error) error {
+//
+// force 为 true 时是「强制删除」：不再尝试删除远端存储文件（存储配置失效时
+// 等待超时没有意义），直接清理副本记录并释放配额，本机文件仍会尽力删除；
+// 远端已上传的文件会成为孤儿对象。
+func deleteImageReplicasIncremental(ctx context.Context, db *gorm.DB, image models.Image, deleteArtifact func(context.Context, models.Image, models.Buckets, models.ImageStorage, bool) error, force bool) error {
 	var replicas []models.ImageStorage
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.Image{}).Where("id = ?", image.Id).Update("deleting", true).Error; err != nil {
@@ -51,9 +56,12 @@ func deleteImageReplicasIncremental(ctx context.Context, db *gorm.DB, image mode
 		return err
 	}
 	var failures []error
+	if force {
+		log.Printf("强制删除图片 %d：跳过远端存储删除，仅清理本地副本、记录与配额", image.Id)
+	}
 	// Keep durable local source until all remote artifacts have been removed.
 	for _, local := range []bool{false, true} {
-		if local && len(failures) > 0 {
+		if !force && local && len(failures) > 0 {
 			break
 		}
 		for i := range replicas {
@@ -63,6 +71,14 @@ func deleteImageReplicasIncremental(ctx context.Context, db *gorm.DB, image mode
 			}
 			var bucket models.Buckets
 			if err := db.First(&bucket, r.BucketID).Error; err != nil {
+				if force {
+					// 存储源已被删掉时没有可删的对象，直接移除副本记录
+					log.Printf("强制删除图片 %d：副本 %d 的存储源 %d 不存在，跳过并移除记录：%v", image.Id, r.ID, r.BucketID, err)
+					if deleteErr := db.Delete(r).Error; deleteErr != nil {
+						failures = append(failures, deleteErr)
+					}
+					continue
+				}
 				failures = append(failures, err)
 				continue
 			}
@@ -86,14 +102,19 @@ func deleteImageReplicasIncremental(ctx context.Context, db *gorm.DB, image mode
 						path = image.Url
 					}
 				}
-				if path != "" {
+				// 强制模式不碰远端存储（配置多半已失效，等超时没有意义），
+				// 本机文件仍尽力删除——本地删除可靠且不涉及失效的远端配置。
+				if path != "" && (!force || local) {
 					if err := deleteArtifact(ctx, image, bucket, *r, thumb); err != nil {
-						failures = append(failures, fmt.Errorf("delete replica %d: %w", r.ID, err))
-						failed = true
-						if err := db.Model(r).Update("error", "存储文件删除失败，请重试").Error; err != nil {
-							failures = append(failures, err)
+						if !force {
+							failures = append(failures, fmt.Errorf("delete replica %d: %w", r.ID, err))
+							failed = true
+							if err := db.Model(r).Update("error", "存储文件删除失败，请重试").Error; err != nil {
+								failures = append(failures, err)
+							}
+							continue
 						}
-						continue
+						log.Printf("强制删除图片 %d：本地副本 %d 文件删除失败，继续移除记录：%v", image.Id, r.ID, err)
 					}
 				}
 				if err := recordDeletedArtifact(db, bucket, r, thumb); err != nil {

@@ -11,10 +11,16 @@
         <p v-for="replica in image.storage_statuses || []" :key="replica.bucket_id" class="mt-1 break-words text-xs text-amber-700 dark:text-amber-300">
           {{ replica.bucket_name || replica.bucket_type }}：{{ replica.error || '等待继续删除' }}
         </p>
-        <button type="button" class="danger-button mt-2.5 !min-h-0 h-8 px-3 text-xs" :disabled="retrying" @click="retryDeleteImage">
-          <i :class="retrying ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
-          {{ retrying ? '重试中…' : '重试删除' }}
-        </button>
+        <div class="mt-2.5 flex flex-wrap gap-2">
+          <button type="button" class="danger-button !min-h-0 h-8 px-3 text-xs" :disabled="retrying" @click="retryDeleteImage">
+            <i :class="retrying ? 'ri-loader-4-line icon-spin' : 'ri-refresh-line'" aria-hidden="true"></i>
+            {{ retrying ? '重试中…' : '重试删除' }}
+          </button>
+          <button type="button" class="soft-button !min-h-0 h-8 px-3 text-xs text-red-600 dark:text-red-400" :disabled="retrying" @click="forceDeleteImage">
+            <i class="ri-delete-bin-line" aria-hidden="true"></i>
+            强制删除
+          </button>
+        </div>
       </div>
 
       <!-- 基本信息：只读，补上卡片里被省略的字段 -->
@@ -111,6 +117,7 @@ const props = defineProps({
   isAccessSourceUpdating: { type: Function, required: true },
   applyAccessSource: { type: Function, required: true },
   retryDelete: { type: Function, required: true },
+  forceDelete: { type: Function, required: true },
   openPreview: { type: Function, required: true },
 });
 const emit = defineEmits(['close']);
@@ -145,6 +152,11 @@ const applyAccessSource = async value => {
 const previewImage = () => {
   close();
   props.openPreview(props.image);
+};
+
+const forceDeleteImage = () => {
+  if (retrying.value) return;
+  props.forceDelete(props.image.id);
 };
 
 const retryDeleteImage = async () => {

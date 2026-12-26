@@ -106,6 +106,7 @@
       :is-access-source-updating="isAccessSourceUpdating"
       :apply-access-source="applyImageAccessSource"
       :retry-delete="retryDeleteForDetail"
+      :force-delete="forceDeleteForDetail"
       :open-preview="openPreview"
       @close="detailImage = null"
     />
@@ -130,6 +131,7 @@ import { getSelectedAccessBucketId, getAccessSourceOptions as accessSourceOption
 import { boundedPage, galleryPageNumbers, GALLERY_PAGE_SIZE } from '@/utils/renderBounds.js';
 import { useChunkedImages } from '@/composables/useChunkedImages.js';
 import { readApiResponse } from '@/utils/apiFeedback.js';
+import { isReplicaDeleteFailure, isReplicaFailureMessage } from '@/utils/forceDelete.js';
 import { ref, onMounted, computed, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import FolderDialog from '@/components/FolderDialog.vue';
@@ -258,6 +260,38 @@ const retryDeleteForDetail = async imageId => {
   if (ok) detailImage.value = null;
   return ok;
 };
+// 强制删除确认：存储配置失效导致副本删不掉时，显式确认后移除图片记录。
+// 文案不拼接后端消息，避免把服务端返回内容当 HTML 插入。
+const confirmForceDeleteImage = (imageId) => {
+  const modal = new PopupModal({
+    title: '强制删除图片',
+    type: 'confirm',
+    content: `
+      <div class="space-y-2 text-sm">
+        <p>部分存储副本未能删除（可能是存储配置失效或网络不可达）。</p>
+        <p class="text-red-500">强制删除会直接移除图片记录与副本记录，不再尝试从远端存储删除文件；远端已上传的文件会残留为孤立文件，无法通过本系统清理，且无法恢复。</p>
+      </div>
+    `,
+    buttons: [
+      {
+        text: '取消',
+        type: 'default',
+        callback: (modal) => modal.close()
+      },
+      {
+        text: '强制删除',
+        type: 'danger',
+        busyText: '强制删除中…',
+        callback: async (modal) => {
+          const ok = await deleteAsync(imageId, { force: true });
+          if (ok) modal.close();
+        }
+      }
+    ]
+  });
+  modal.open();
+};
+const forceDeleteForDetail = imageId => confirmForceDeleteImage(imageId);
 const loadError = ref('');
 const searchInput = ref(''), searchTerm = ref('');
 const sortBy = ref('created_at'), sortOrder = ref('desc');
@@ -607,42 +641,75 @@ const scheduleSyncRefresh = () => {
 // 这里的上限与后端 maxBatchDeleteCount 一致，正常一页 30 张永远只有一片。
 const BATCH_DELETE_LIMIT = 200;
 
-const postBatchDelete = async (ids) => {
+const postBatchDelete = async (ids, force = false) => {
   const response = await fetch(`${API_BASE_URL}/api/images/batch-delete`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-    body: JSON.stringify({ ids })
+    body: JSON.stringify({ ids, force })
   });
   const result = await readApiResponse(response, '批量删除失败');
   const data = result.data || {};
   return { deleted: data.deleted || [], failed: data.failed || [] };
 };
 
-const batchDeleteImages = async (deleteIds) => {
+// 批量删除里部分图片因存储副本删不掉而失败时，给出「强制删除」选项
+const confirmForceDeleteImages = (imageIds) => {
+  const modal = new PopupModal({
+    title: `强制删除 ${imageIds.length} 张未完成的图片`,
+    type: 'confirm',
+    content: `
+      <div class="space-y-2 text-sm">
+        <p>部分图片的存储副本未能删除（可能是存储配置失效或网络不可达）。</p>
+        <p class="text-red-500">强制删除会直接移除这些图片的记录与副本记录，不再尝试从远端存储删除文件；远端已上传的文件会残留为孤立文件，无法通过本系统清理，且无法恢复。</p>
+      </div>
+    `,
+    buttons: [
+      {
+        text: '取消',
+        type: 'default',
+        callback: (modal) => modal.close()
+      },
+      {
+        text: '强制删除',
+        type: 'danger',
+        busyText: '强制删除中…',
+        callback: async (modal) => {
+          await batchDeleteImages(imageIds, { force: true, allowForcePrompt: false });
+          modal.close();
+        }
+      }
+    ]
+  });
+  modal.open();
+};
+
+const batchDeleteImages = async (deleteIds, { force = false, allowForcePrompt = true } = {}) => {
   const ids = [...new Set(deleteIds)];
   const total = ids.length;
   const succeeded = new Set();
-  const failed = new Set();
+  // 保留每项的失败原因：只有「存储副本删不掉」的才提示强制删除，
+  // 网络中断/超时这类失败重试普通删除即可。
+  const failed = new Map();
   let requestError = null;
 
-  const progress = Loading.show({ text: `正在删除 0/${total}`, color: '#ff4d4f', mask: true });
+  const progress = Loading.show({ text: `正在${force ? '强制' : ''}删除 0/${total}`, color: '#ff4d4f', mask: true });
   try {
     for (let i = 0; i < ids.length; i += BATCH_DELETE_LIMIT) {
       const chunk = ids.slice(i, i + BATCH_DELETE_LIMIT);
-      progress.updateText(`正在删除 ${Math.min(i + chunk.length, total)}/${total}…`);
+      progress.updateText(`正在${force ? '强制' : ''}删除 ${Math.min(i + chunk.length, total)}/${total}…`);
       try {
-        const outcome = await postBatchDelete(chunk);
+        const outcome = await postBatchDelete(chunk, force);
         outcome.deleted.forEach(id => succeeded.add(id));
-        outcome.failed.forEach(item => failed.add(item.id));
+        outcome.failed.forEach(item => failed.set(item.id, item.message || ''));
         // 服务端没给回执的 ID（理论上不会出现）按未完成处理，不能当成功。
-        chunk.forEach(id => { if (!succeeded.has(id) && !failed.has(id)) failed.add(id); });
+        chunk.forEach(id => { if (!succeeded.has(id) && !failed.has(id)) failed.set(id, ''); });
       } catch (error) {
         // 整个请求失败（网络中断、反代 502/504）：这一片都算「未确认」。
         // 服务端可能已经删掉一部分，所以刷新列表后再由用户决定是否重试；
         // 重试时后端把「已不存在」当成功，因此重复点删除不会报错。
         console.error('批量删除请求失败:', error);
         requestError = error;
-        chunk.forEach(id => failed.add(id));
+        chunk.forEach(id => failed.set(id, error.message || ''));
       }
     }
   } finally {
@@ -656,43 +723,62 @@ const batchDeleteImages = async (deleteIds) => {
   await Promise.all([loadImages(), reloadFolders()]);
 
   if (!failed.size) {
-    Message.success(`成功删除 ${succeeded.size} 张图片`);
+    Message.success(force ? `已强制删除 ${succeeded.size} 张图片（未能删除的远程副本可能残留）` : `成功删除 ${succeeded.size} 张图片`);
   } else if (requestError) {
     Message.error(`批量删除请求失败：${requestError.message}。未确认的 ${failed.size} 张仍保持选中，请刷新后重试。`, { duration: 9000, showClose: true });
   } else if (!succeeded.size) {
-    Message.error(`${failed.size} 张图片均未删除，失败项已保持选中。`, { duration: 9000, showClose: true });
+    Message.error(force ? `${failed.size} 张图片强制删除仍未成功。` : `${failed.size} 张图片均未删除，失败项已保持选中。`, { duration: 9000, showClose: true });
   } else {
     Message.warning(`已删除 ${succeeded.size} 张，${failed.size} 张未完成。未完成项仍保持选中，可再次点击删除继续。`, { duration: 9000, showClose: true });
+  }
+
+  if (allowForcePrompt && !force) {
+    const replicaFailedIds = [...failed.entries()]
+      .filter(([, message]) => isReplicaFailureMessage(message))
+      .map(([id]) => id);
+    if (replicaFailedIds.length) confirmForceDeleteImages(replicaFailedIds);
   }
 };
 
 // 单张删除：只给预览面板等单图场景用，批量删除走 batchDeleteImages 那条接口。
-const deleteAsync = async (id) => {
+// force=true 为强制删除：存储配置失效时跳过删不掉的副本，直接移除图片记录。
+const deleteAsync = async (id, { force = false } = {}) => {
   const loadingInstance = Loading.show({
-    text: '删除中...',
+    text: force ? '强制删除中...' : '删除中...',
     color: '#ff4d4f',
     mask: true
   });
+  let failure = null;
+  let ok = false;
   try {
-    const response = await fetch(`${API_BASE_URL}/api/images/${id}`, {
+    const response = await fetch(`${API_BASE_URL}/api/images/${id}${force ? '?force=1' : ''}`, {
       method: 'DELETE',
       headers: {
         'X-Requested-With': 'XMLHttpRequest'
       }
     });
     await readApiResponse(response, '请求失败');
-    Message.success('图片删除成功');
+    ok = true;
+    Message.success(force ? '图片已强制删除（未能删除的远程副本可能残留）' : '图片删除成功');
     selectedImages.value = selectedImages.value.filter(imageId => imageId !== id);
+    if (detailImage.value && detailImage.value.id === id) detailImage.value = null;
     await Promise.all([loadImages(), reloadFolders()]);
-    return true;
   } catch (error) {
-    console.error('删除图片错误:', error);
-    Message.error(`删除图片失败: ${error.message}；可从“删除未完成”继续删除`, { duration: 6000, showClose: true });
-    if ([500,502].includes(error.status)) { deletionFilter.value = 'deleting'; currentPage.value = 1; await loadImages(); }
-    return false;
+    failure = error;
   } finally {
     await loadingInstance.hide();
   }
+  if (ok) return true;
+
+  console.error('删除图片错误:', failure);
+  if (!force && isReplicaDeleteFailure(failure)) {
+    // 先收起加载遮罩再弹确认框，否则确认框会被 mask 挡住
+    confirmForceDeleteImage(id);
+    return false;
+  }
+  Message.error(`删除图片失败: ${failure.message}；可从“删除未完成”继续删除`, { duration: 6000, showClose: true });
+  if ([500,502].includes(failure.status)) { deletionFilter.value = 'deleting'; currentPage.value = 1; await loadImages(); }
+  return false;
 };
 
 const changePage = (page) => {

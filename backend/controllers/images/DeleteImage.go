@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"oneimg/backend/database"
@@ -51,12 +52,28 @@ func DeleteImage(c *gin.Context) {
 	deleteCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 	defer cancel()
 
-	if err := removeImageArtifacts(deleteCtx, image); err != nil {
+	force := forceDeleteRequested(c)
+	if err := removeImageArtifacts(deleteCtx, image, force); err != nil {
 		respondImageDeleteError(c, err)
 		return
 	}
 
+	if force {
+		c.JSON(http.StatusOK, result.Success("已强制删除，未能删除的存储副本可能残留在远端", nil))
+		return
+	}
 	c.JSON(http.StatusOK, result.Success("删除成功，对应存储容量已释放", nil))
+}
+
+// forceDeleteRequested 解析 ?force=1 / true / yes：存储配置失效导致副本删不掉时，
+// 允许用户显式确认后强制移除记录（远端残留文件不再由本系统管理）。
+func forceDeleteRequested(c *gin.Context) bool {
+	switch strings.ToLower(strings.TrimSpace(c.Query("force"))) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
 }
 
 func respondImageDeleteError(c *gin.Context, err error) {
@@ -93,13 +110,20 @@ func loadImageForDeletion(c *gin.Context, id int) (models.Image, error) {
 //
 // 副本清理（DeleteImageReplicas）自己按副本释放配额，这里绝不能再按 file_size
 // 扣一次 —— 那会变成双倍扣费。
-func removeImageArtifacts(ctx context.Context, image models.Image) error {
+//
+// force 为 true 时是强制删除：不再尝试删除远端副本（存储配置失效时必然失败），
+// 清理残留副本记录后照常删除图片；远端已上传的文件会成为孤立对象。
+func removeImageArtifacts(ctx context.Context, image models.Image, force bool) error {
 	if err := services.CancelDirectUploadsForImage(ctx, image.Id); err != nil {
 		log.Printf("暂停图片 %d 的后台直传任务失败：%v", image.Id, err)
 		return &imageDeleteError{http.StatusServiceUnavailable, "暂停图片后台任务失败，请稍后重试删除"}
 	}
 
-	if err := services.DeleteImageReplicas(ctx, image); err != nil {
+	if force {
+		if err := services.ForceDeleteImageReplicas(ctx, image); err != nil {
+			log.Printf("强制删除图片 %d：副本清理存在异常，继续删除记录：%v", image.Id, err)
+		}
+	} else if err := services.DeleteImageReplicas(ctx, image); err != nil {
 		log.Printf("删除图片 %d 的存储副本失败：%v", image.Id, err)
 		return &imageDeleteError{http.StatusBadGateway, "部分存储源删除失败，文件记录已保留，可稍后重试"}
 	}
@@ -108,6 +132,12 @@ func removeImageArtifacts(ctx context.Context, image models.Image) error {
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// Replica cleanup owns per-artifact quota release. Never charge or release
 		// canonical file_size a second time here.
+		if force {
+			// 强制模式下把可能残留的副本记录一并清掉，保证事务能继续删图片
+			if err := tx.Where("image_id = ?", image.Id).Delete(&models.ImageStorage{}).Error; err != nil {
+				return err
+			}
+		}
 		var remaining int64
 		if err := tx.Model(&models.ImageStorage{}).Where("image_id = ?", image.Id).Count(&remaining).Error; err != nil {
 			return err

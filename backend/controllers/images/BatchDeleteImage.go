@@ -19,7 +19,8 @@ import (
 const maxBatchDeleteCount = 200
 
 type batchDeleteRequest struct {
-	IDs []int `json:"ids"`
+	IDs   []int `json:"ids"`
+	Force bool  `json:"force"`
 }
 
 type batchDeleteFailure struct {
@@ -67,7 +68,7 @@ func BatchDeleteImages(c *gin.Context) {
 
 		image, err := loadImageForDeletion(c, id)
 		if err == nil {
-			err = removeImageArtifacts(ctx, image)
+			err = removeImageArtifacts(ctx, image, req.Force)
 		}
 		if err != nil {
 			// 已经不存在就按删除成功记：这样反代超时后重试是幂等的，

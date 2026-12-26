@@ -127,6 +127,7 @@
 <script setup>
 import StorageAssignmentsPanel from '@/components/buckets/StorageAssignmentsPanel.vue'
 import { clampUsage } from '@/utils/batchResults.js'
+import { isReplicaDeleteFailure } from '@/utils/forceDelete.js';
 import { ref, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 const route = useRoute(), router = useRouter();
@@ -168,13 +169,13 @@ const typeSpecificFields = {
   ftp: [
     { name: 'ftp_host', label: 'Host', type: 'text', placeholder: '请输入 Host', required: true, tip: '无需填写 ftp:// 或者 sftp://'},
     { name: 'ftp_port', label: 'Port', type: 'number', placeholder: 'FTP 默认端口号 21', required: false, defaultValue: 21 },
-    { name: 'ftp_user', label: 'Username', type: 'password', placeholder: '请输入 Username', required: true},
+    { name: 'ftp_user', label: 'Username', type: 'text', placeholder: '请输入 Username', required: true},
     { name: 'ftp_pass', label: 'Password', type: 'password', placeholder: '请输入 Password', required: true},
     { name: 'capacity', label: '容量大小', type: 'number', placeholder: '请输入容量大小，单位 GB', required: true}
   ],
   webdav: [
     { name: 'webdav_url', label: 'URL', type: 'text', placeholder: '请填写 WebDav 地址', required: true},
-    { name: 'webdav_user', label: 'Username', type: 'password', placeholder: '请输入 Username', required: true},
+    { name: 'webdav_user', label: 'Username', type: 'text', placeholder: '请输入 Username', required: true},
     { name: 'webdav_pass', label: 'Password', type: 'password', placeholder: '请输入 Password', required: true},
     { name: 'capacity', label: '容量大小', type: 'number', placeholder: '请输入容量大小，单位 GB', required: true}
   ],
@@ -184,7 +185,8 @@ const typeSpecificFields = {
   ]
 };
 
-const sensitiveFields = ['s3_access_key', 's3_secret_key', 'r2_access_key', 'r2_secret_key', 'ftp_user', 'ftp_pass', 'webdav_user', 'webdav_pass', 'tg_bot_token'];
+// Username 已改为明文回显（编辑时能直接看到当前用户名），只有口令/密钥类字段脱敏
+const sensitiveFields = ['s3_access_key', 's3_secret_key', 'r2_access_key', 'r2_secret_key', 'ftp_pass', 'webdav_pass', 'tg_bot_token'];
 
 // 添加存储弹窗
 const AddBucketModal = () => {
@@ -276,13 +278,17 @@ const AddBucketModal = () => {
 
 // 更新存储弹窗
 const UpdateBucketModal = (bucket) => {
-  const setValue = typeSpecificFields[bucket.type].map(field => ({
-    ...field,
-    defaultValue: field.name == 'capacity' ? formatCapacity(bucket[field.name]) : (bucket.config[field.name] ?? field.defaultValue ?? ''),
-    placeholder: sensitiveFields.includes(field.name) && bucket.config?.[`${field.name}_configured`] ? '已配置，留空表示不修改' : field.placeholder,
-    tip: sensitiveFields.includes(field.name) && bucket.config?.[`${field.name}_configured`] ? '当前已配置，后端不会返回明文；留空表示继续使用原值' : field.tip,
-    required: sensitiveFields.includes(field.name) ? !bucket.config?.[`${field.name}_configured`] : field.required,
-  }));
+  const setValue = typeSpecificFields[bucket.type].map(field => {
+    const configured = sensitiveFields.includes(field.name) && !!bucket.config?.[`${field.name}_configured`];
+    const unreadable = bucket.config?.[`${field.name}_unreadable`] === true;
+    return {
+      ...field,
+      defaultValue: field.name == 'capacity' ? formatCapacity(bucket[field.name]) : (bucket.config[field.name] ?? field.defaultValue ?? ''),
+      placeholder: unreadable ? '原配置无法解密，请重新填写' : configured ? '已配置，留空表示不修改' : field.placeholder,
+      tip: unreadable ? '配置密钥已变更，原值无法解密；请填写完整后保存，将用当前密钥重新加密' : configured ? '当前已配置，后端不会返回明文；留空表示继续使用原值' : field.tip,
+      required: sensitiveFields.includes(field.name) ? (unreadable || !configured) : field.required,
+    };
+  });
   const modal = new PopupModal({
     title: '编辑存储',
     type: 'form',
@@ -430,6 +436,63 @@ const ToggleBucketEnabled = async (storage) => {
   }
 };
 
+const requestDeleteBucket = async (id, force = false) => {
+  const response = await fetch(`/api/buckets/${id}${force ? '?force=1' : ''}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest'
+    }
+  });
+  let result = {};
+  try { result = await response.json(); } catch { /* 非 JSON（如反代错误页）走下面的兜底文案 */ }
+  if (!response.ok || result.code !== 200) {
+    const error = new Error(result.message || '删除存储失败');
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+};
+
+// 副本删不掉（多半是存储配置失效/网络不可达）时，给出「强制删除」选项：
+// 强制删除会连同存储源配置与记录一起移除，远端残留文件不再受本系统管理。
+const confirmForceDeleteBucket = (id) => {
+  const modal = new PopupModal({
+    title: '强制删除存储源',
+    type: 'confirm',
+    content: `
+      <div class="space-y-2 text-sm">
+        <p>部分文件副本未能从存储源删除（可能是存储配置失效或网络不可达）。</p>
+        <p class="text-red-500">强制删除会直接移除该存储源配置、图片记录与副本记录，不再尝试从远端存储删除文件；已上传的文件会残留在远端，无法通过本系统清理，操作不可恢复。</p>
+      </div>
+    `,
+    buttons: [
+      {
+        text: '取消',
+        type: 'default',
+        callback: (modal) => modal.close()
+      },
+      {
+        text: '强制删除',
+        type: 'danger',
+        busyText: '强制删除中…',
+        callback: async (modal) => {
+          try {
+            await requestDeleteBucket(id, true);
+            modal.close();
+            message.success('存储源已强制删除，未能删除的文件副本可能残留在远端');
+            GetBuckets();
+          } catch (error) {
+            console.error('强制删除存储失败:', error);
+            message.error(error.message || '强制删除存储失败，请稍后重试');
+          }
+        }
+      }
+    ]
+  });
+  modal.open();
+};
+
 // 删除存储弹窗
 const DeleteBucketModal = (id) => {
   const modal = new PopupModal({
@@ -448,27 +511,21 @@ const DeleteBucketModal = (id) => {
       {
         text: '确认删除',
         type: 'danger',
+        busyText: '删除中…',
         callback: async (modal) => {
-          modal.close();
           try {
-            const response = await fetch(`/api/buckets/${id}`, {
-              method: 'DELETE',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest'
-              }
-            });
-            const result = await response.json();
-            if (response.ok && result.code === 200) {
-              message.success('存储删除成功');
-              modal.close();
-              GetBuckets();
-            } else {
-              message.error(result.message || '删除存储失败');
-            }
+            const result = await requestDeleteBucket(id);
+            modal.close();
+            message.success(result.message || '存储删除成功');
+            GetBuckets();
           } catch (error) {
             console.error('删除存储失败:', error);
-            message.error('删除存储失败，请稍后重试');
+            if (isReplicaDeleteFailure(error)) {
+              modal.close();
+              confirmForceDeleteBucket(id);
+              return;
+            }
+            message.error(error.message || '删除存储失败，请稍后重试');
           }
         }
       }

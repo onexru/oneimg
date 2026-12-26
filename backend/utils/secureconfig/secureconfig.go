@@ -35,6 +35,11 @@ var bucketSensitiveKeys = map[string]struct{}{
 	"tg_bot_token":  {},
 }
 
+var bucketPlaintextDisplayKeys = map[string]struct{}{
+	"ftp_user":    {},
+	"webdav_user": {},
+}
+
 var settingsSensitiveKeys = map[string]struct{}{
 	"api_token":            {},
 	"tg_bot_token":         {},
@@ -51,8 +56,46 @@ func DecryptBucketConfigValues(configMap map[string]any) (map[string]any, error)
 	return decryptMapValues(configMap, bucketSensitiveKeys)
 }
 
+// MaskBucketConfigValues 生成返回给前端的配置：口令/密钥一律脱敏，只回显
+// 是否已配置；Username 这类需要编辑时看清的字段解密后明文回显（库里仍加密）。
+// 密文无法解开时（例如数据库与密钥来自不同实例）标记 <key>_unreadable，
+// 前端据此提示重新填写，而不是继续显示「已配置」。
 func MaskBucketConfigValues(configMap map[string]any) map[string]any {
-	return maskMapValues(configMap, bucketSensitiveKeys)
+	result := make(map[string]any, len(configMap))
+	for key, value := range configMap {
+		if _, plaintext := bucketPlaintextDisplayKeys[key]; plaintext {
+			text := strings.TrimSpace(toString(value))
+			if IsEncryptedValue(text) {
+				decrypted, err := decryptString(text)
+				if err != nil {
+					// 解不开（密钥更换等）时不把密文当明文展示，按未配置处理
+					result[key] = ""
+					result[key+"_unreadable"] = true
+					continue
+				}
+				text = decrypted
+			}
+			result[key] = text
+			continue
+		}
+		result[key] = value
+		if _, ok := bucketSensitiveKeys[key]; ok {
+			strVal := strings.TrimSpace(toString(value))
+			if strVal != "" {
+				result[key] = ConfiguredStatus
+				result[key+"_configured"] = true
+				if IsEncryptedValue(strVal) {
+					if _, err := decryptString(strVal); err != nil {
+						result[key+"_unreadable"] = true
+					}
+				}
+			} else {
+				result[key] = ""
+				result[key+"_configured"] = false
+			}
+		}
+	}
+	return result
 }
 
 func IsBucketSensitiveKey(key string) bool {
@@ -283,9 +326,11 @@ func GetString(configMap map[string]any, key string) string {
 
 	if IsBucketSensitiveKey(key) && IsEncryptedValue(value) {
 		decrypted, err := decryptString(value)
-		if err == nil {
-			return decrypted
+		if err != nil {
+			// 密钥不匹配时不要把密文当明文发给远端存储，按缺失凭据处理。
+			return ""
 		}
+		return decrypted
 	}
 
 	return value
@@ -357,24 +402,6 @@ func decryptMapValues(configMap map[string]any, sensitiveKeys map[string]struct{
 	return result, nil
 }
 
-func maskMapValues(configMap map[string]any, sensitiveKeys map[string]struct{}) map[string]any {
-	result := make(map[string]any, len(configMap))
-	for key, value := range configMap {
-		result[key] = value
-		if _, ok := sensitiveKeys[key]; ok {
-			strVal := strings.TrimSpace(toString(value))
-			if strVal != "" {
-				result[key] = ConfiguredStatus
-				result[key+"_configured"] = true
-			} else {
-				result[key] = ""
-				result[key+"_configured"] = false
-			}
-		}
-	}
-	return result
-}
-
 func encryptString(plainText string) (string, error) {
 	secret := getSecretKey()
 	block, err := aes.NewCipher(secret)
@@ -396,15 +423,15 @@ func encryptString(plainText string) (string, error) {
 	return encryptedPrefix + base64.StdEncoding.EncodeToString(cipherText), nil
 }
 
-func decryptString(cipherText string) (string, error) {
-	secret := getSecretKey()
-	encoded := strings.TrimPrefix(cipherText, encryptedPrefix)
-	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return "", err
-	}
+// decodeCipherText 去掉 enc:v1: 前缀并做 base64 解码。
+func decodeCipherText(cipherText string) ([]byte, error) {
+	encoded := strings.TrimPrefix(strings.TrimSpace(cipherText), encryptedPrefix)
+	return base64.StdEncoding.DecodeString(encoded)
+}
 
-	block, err := aes.NewCipher(secret)
+// decryptRawWithKey 用单把派生密钥解开原始密文。
+func decryptRawWithKey(raw, key []byte) (string, error) {
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return "", err
 	}
@@ -425,6 +452,14 @@ func decryptString(cipherText string) (string, error) {
 		return "", err
 	}
 	return string(plain), nil
+}
+
+func decryptString(cipherText string) (string, error) {
+	raw, err := decodeCipherText(cipherText)
+	if err != nil {
+		return "", err
+	}
+	return decryptRawWithKey(raw, getSecretKey())
 }
 
 func getSecretKey() []byte {

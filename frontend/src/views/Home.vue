@@ -324,6 +324,7 @@ import { escapeHtml, safeResourceUrl } from '@/utils/html.js'
 import { boundedPage, RECENT_IMAGE_LIMIT } from '@/utils/renderBounds.js';
 import { uploadLimits, allowedRasterTypes } from '@/utils/uploadValidation.js';
 import { readApiResponse } from '@/utils/apiFeedback.js';
+import { isReplicaDeleteFailure } from '@/utils/forceDelete.js';
 import errorImg from '@/assets/images/error.webp';
 
 import { ref, computed, onMounted, nextTick, onBeforeUnmount, watch } from 'vue'
@@ -778,51 +779,90 @@ const scheduleSyncRefresh = () => {
 
 /**
  * 删除单张图片
+ * force=true 为强制删除：存储配置失效导致副本删不掉时，直接移除图片记录。
  */
-const deleteAsync = async (imageId) => { 
-  let loadingInstance;
+const deleteAsync = async (imageId, { force = false } = {}) => {
+  const loadingInstance = Loading.show({
+    text: force ? '强制删除中...' : '删除中...',
+    color: '#ff4d4f',
+    mask: true
+  });
+  let failure = null;
+  let ok = false;
   try {
-    loadingInstance = Loading.show({
-      text: '删除中...',
-      color: '#ff4d4f',
-      mask: true
-    });
-    
-    const response = await fetch(`${API_BASE_URL}/api/images/${imageId}`, {
+    const response = await fetch(`${API_BASE_URL}/api/images/${imageId}${force ? '?force=1' : ''}`, {
       method: 'DELETE',
       headers: {
         'X-Requested-With': 'XMLHttpRequest',
         'Content-Type': 'application/json'
       }
     });
-    
-    const result = await readApiResponse(response, '请求失败');
-    if (response.ok && result.code === 200) {
-      deletedImageIds.add(String(imageId));
-      while (deletedImageIds.size > 64) deletedImageIds.delete(deletedImageIds.values().next().value);
-      recentImages.value = recentImages.value.filter(image => String(image.id) !== String(imageId));
-      Message.success('图片删除成功', {
-        duration: 1500,
-        position: 'top-right'
-      });
-      
-      closeDeletedPreview(imageId);
-      previewCopyMenu = false;
-      activeCopyMenu.value = null;
-      await loadRecentImages();
-    } else {
-      throw new Error(result.message || '删除失败；部分存储源可能已删除，请重试');
-    }
-  } catch (error) {
-    console.error('删除图片错误:', error);
-    Message.error(`删除失败: ${error.message}`, {
-      duration: 3000,
-      position: 'top-right',
-      showClose: true
+
+    await readApiResponse(response, '请求失败');
+    deletedImageIds.add(String(imageId));
+    while (deletedImageIds.size > 64) deletedImageIds.delete(deletedImageIds.values().next().value);
+    recentImages.value = recentImages.value.filter(image => String(image.id) !== String(imageId));
+    Message.success(force ? '图片已强制删除（未能删除的远程副本可能残留）' : '图片删除成功', {
+      duration: 1500,
+      position: 'top-right'
     });
+
+    closeDeletedPreview(imageId);
+    previewCopyMenu = false;
+    activeCopyMenu.value = null;
+    await loadRecentImages();
+    ok = true;
+  } catch (error) {
+    failure = error;
   } finally {
     if (loadingInstance) await loadingInstance.hide();
   }
+  if (ok) return true;
+
+  console.error('删除图片错误:', failure);
+  if (!force && isReplicaDeleteFailure(failure)) {
+    // 加载遮罩收起后再弹确认框，避免被遮罩挡住
+    confirmForceDeleteImage(imageId);
+    return false;
+  }
+  Message.error(`删除失败: ${failure.message}`, {
+    duration: 3000,
+    position: 'top-right',
+    showClose: true
+  });
+  return false;
+};
+
+// 部分存储副本删不掉（存储配置失效/远端不可达）时，给出「强制删除」选项
+const confirmForceDeleteImage = (imageId) => {
+  const modal = new PopupModal({
+    title: '强制删除图片',
+    type: 'confirm',
+    content: `
+      <div class="space-y-2 text-sm">
+        <p>部分存储副本未能删除（可能是存储配置失效或网络不可达）。</p>
+        <p class="text-red-500">强制删除会直接移除图片记录与副本记录，不再尝试从远端存储删除文件；远端已上传的文件会残留为孤立文件，无法通过本系统清理，且无法恢复。</p>
+      </div>
+    `,
+    buttons: [
+      {
+        text: '取消',
+        type: 'default',
+        callback: (modal) => modal.close()
+      },
+      {
+        text: '强制删除',
+        type: 'danger',
+        busyText: '强制删除中…',
+        callback: async (modal) => {
+          await deleteAsync(imageId, { force: true });
+          modal.close();
+        }
+      }
+    ],
+    maskClose: true
+  });
+  modal.open();
 };
 
 // ====================== 事件处理函数 ======================

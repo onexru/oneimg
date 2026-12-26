@@ -12,6 +12,7 @@ import (
 	"oneimg/backend/utils/result"
 	"oneimg/backend/utils/settings"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -111,7 +112,14 @@ func DeleteBuckets(c *gin.Context) {
 		}
 		return
 	}
-	if err := services.DeleteBucketReplicas(ctx, bucket); err != nil {
+	force := forceDeleteRequested(c)
+	if force {
+		// 强制删除：不再尝试删除远端文件（存储配置失效时必然失败），清除副本记录与
+		// 存储源配置，远端残留文件成为孤儿对象。
+		if err := services.ForceDeleteBucketReplicas(ctx, bucket); err != nil {
+			log.Printf("强制删除存储桶 %d：部分副本清理异常，继续删除存储源：%v", id, err)
+		}
+	} else if err := services.DeleteBucketReplicas(ctx, bucket); err != nil {
 		log.Printf("删除存储桶 %d 的文件副本失败：%v", id, err)
 		c.JSON(http.StatusBadGateway, result.Error(502, "部分文件副本删除失败，存储源已保留"))
 		return
@@ -189,5 +197,19 @@ func DeleteBuckets(c *gin.Context) {
 		}
 	}
 
+	if force {
+		c.JSON(http.StatusOK, result.Success("存储源已强制删除，未能删除的文件副本可能残留在远端", nil))
+		return
+	}
 	c.JSON(http.StatusOK, result.Success("删除成功", nil))
+}
+
+// forceDeleteRequested 解析 ?force=1 / true / yes。
+func forceDeleteRequested(c *gin.Context) bool {
+	switch strings.ToLower(strings.TrimSpace(c.Query("force"))) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
 }

@@ -231,7 +231,31 @@ class PopupModal {
         }
       });
 
-      fieldGroup.appendChild(input);
+      // 密码类字段加「显示 / 隐藏明文」切换：输入密钥、口令时看不见内容没法核对
+      // 是否输错，尤其长随机字符串；切换只改 input.type，不改变提交值。
+      if (field.type === 'password') {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'relative';
+        input.style.paddingRight = '2.5rem';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.tabIndex = -1;
+        toggle.className = 'absolute right-2.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-secondary hover:text-primary transition-colors';
+        const syncToggle = (visible) => {
+          input.type = visible ? 'text' : 'password';
+          toggle.innerHTML = `<i class="${visible ? 'ri-eye-off-line' : 'ri-eye-line'}" aria-hidden="true"></i>`;
+          const action = visible ? '隐藏' : '显示';
+          toggle.setAttribute('aria-label', `${action}${field.label || ''}明文`);
+          toggle.setAttribute('aria-pressed', String(visible));
+          toggle.title = `${action}明文`;
+        };
+        syncToggle(false);
+        toggle.addEventListener('click', () => syncToggle(input.type === 'password'));
+        wrapper.append(input, toggle);
+        fieldGroup.appendChild(wrapper);
+      } else {
+        fieldGroup.appendChild(input);
+      }
 
       if (field.tip) {
         const tip = document.createElement('p');

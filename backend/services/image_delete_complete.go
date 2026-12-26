@@ -54,7 +54,7 @@ func DeleteImageCompletely(ctx context.Context, imageID int) error {
 		}
 		return err
 	}
-	if err := deleteImageReplicasIncremental(ctx, db, image, deleteReplicaArtifact); err != nil {
+	if err := deleteImageReplicasIncremental(ctx, db, image, deleteReplicaArtifact, false); err != nil {
 		return err
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
