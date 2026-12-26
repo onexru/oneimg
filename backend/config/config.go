@@ -60,6 +60,9 @@ type Config struct {
 
 	// 配置加密
 	ConfigSecret string
+	// ConfigSecretSource 记录当前生效的 CONFIG_SECRET 来自哪里（进程环境变量 /
+	// .env / data/.config_secret），用于启动日志与密钥不匹配时的诊断提示。
+	ConfigSecretSource string
 	// ConfigSecretOld 是迁移/换钥过渡期保留的旧密钥：只用于解密，加密始终用 ConfigSecret。
 	// 来自 CONFIG_SECRET_OLD 或 data/.config_secret.old，启动后会自动把数据库密文重加密为当前密钥。
 	ConfigSecretOld []string
@@ -269,6 +272,10 @@ func NewConfig() {
 		CreateDefaultEnv()
 	}
 
+	// 记录加载 .env 之前进程环境里是否已有 CONFIG_SECRET（godotenv 不会覆盖它），
+	// 用来区分「环境变量」和「.env 文件」两种来源，排查密钥冲突时很有用。
+	configSecretFromProcessEnv := strings.TrimSpace(os.Getenv("CONFIG_SECRET"))
+
 	// 2. 加载.env文件（此时必存在）
 	err := godotenv.Load()
 	if err != nil {
@@ -326,50 +333,61 @@ func NewConfig() {
 		log.Fatal("SESSION_SECRET must contain at least 32 characters (leave it empty to auto-generate a persistent strong secret)")
 	}
 	configSecret := strings.TrimSpace(getEnv("CONFIG_SECRET", ""))
+	configSecretSource := ""
 	if configSecret == "" {
 		configSecret = loadOrCreatePersistentConfigSecret()
+		configSecretSource = persistentConfigSecretPath
 	} else if len(configSecret) < 32 {
 		// 与 SESSION_SECRET 的强制检查保持一致的 fail-closed 行为：
 		// CONFIG_SECRET 直接派生数据库敏感凭证的 AES 密钥，弱口令会使
 		// 全部存储凭证在数据库泄露后被离线暴力破解。
 		log.Fatal("CONFIG_SECRET must contain at least 32 characters (leave it empty to auto-generate a strong random secret)")
+	} else if configSecretFromProcessEnv != "" {
+		configSecretSource = "环境变量 CONFIG_SECRET"
+	} else {
+		configSecretSource = ".env 文件中的 CONFIG_SECRET"
 	}
 	configSecretOld := loadLegacyConfigSecrets()
 
 	// 初始化全局配置
 	App = &Config{
-		Port:              port,
-		AppURL:            appURL,
-		AppURLs:           appURLs,
-		SqlitePath:        sqlitePath,
-		DbType:            dbType,
-		DbHost:            dbHost,
-		DbPort:            dbPort,
-		DbUser:            dbUser,
-		DbPassword:        dbPassword,
-		DbName:            dbName,
-		MaxFileSize:       maxFileSize,
-		AllowedTypes:      allowedTypes,
-		DefaultUser:       defaultUser,
-		DefaultPass:       defaultPass,
-		JWTSecret:         jwtSecret,
-		SessionSecret:     sessionSecret,
-		ConfigSecret:      configSecret,
-		ConfigSecretOld:   configSecretOld,
-		DbCaCertPath:      dbCaCertPath,
-		DbSkipCertVerify:  dbSkipCertVerify,
-		DbTLSMode:         dbTLSMode,
-		DbTLSServerName:   dbTLSServerName,
-		DbMaxOpenConns:    positiveEnvInt("DB_MAX_OPEN_CONNS", 10),
-		DbMaxIdleConns:    nonnegativeEnvInt("DB_MAX_IDLE_CONNS", 2),
-		DbConnMaxLifetime: positiveEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
-		DbConnMaxIdleTime: positiveEnvDuration("DB_CONN_MAX_IDLE_TIME", 5*time.Minute),
-		UploadRoot:        getEnv("UPLOAD_ROOT", "./uploads"),
-		TrustedProxies:    parseTrustedProxies(getEnv("TRUSTED_PROXIES", "")),
-		DemoMode:          getEnv("DEMO_MODE", "") == "1" || strings.EqualFold(getEnv("DEMO_MODE", ""), "true"),
+		Port:               port,
+		AppURL:             appURL,
+		AppURLs:            appURLs,
+		SqlitePath:         sqlitePath,
+		DbType:             dbType,
+		DbHost:             dbHost,
+		DbPort:             dbPort,
+		DbUser:             dbUser,
+		DbPassword:         dbPassword,
+		DbName:             dbName,
+		MaxFileSize:        maxFileSize,
+		AllowedTypes:       allowedTypes,
+		DefaultUser:        defaultUser,
+		DefaultPass:        defaultPass,
+		JWTSecret:          jwtSecret,
+		SessionSecret:      sessionSecret,
+		ConfigSecret:       configSecret,
+		ConfigSecretSource: configSecretSource,
+		ConfigSecretOld:    configSecretOld,
+		DbCaCertPath:       dbCaCertPath,
+		DbSkipCertVerify:   dbSkipCertVerify,
+		DbTLSMode:          dbTLSMode,
+		DbTLSServerName:    dbTLSServerName,
+		DbMaxOpenConns:     positiveEnvInt("DB_MAX_OPEN_CONNS", 10),
+		DbMaxIdleConns:     nonnegativeEnvInt("DB_MAX_IDLE_CONNS", 2),
+		DbConnMaxLifetime:  positiveEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute),
+		DbConnMaxIdleTime:  positiveEnvDuration("DB_CONN_MAX_IDLE_TIME", 5*time.Minute),
+		UploadRoot:         getEnv("UPLOAD_ROOT", "./uploads"),
+		TrustedProxies:     parseTrustedProxies(getEnv("TRUSTED_PROXIES", "")),
+		DemoMode:           getEnv("DEMO_MODE", "") == "1" || strings.EqualFold(getEnv("DEMO_MODE", ""), "true"),
 	}
 
-	log.Printf("🔐 配置密钥指纹: %s（迁移实例时请一并带走 data/.config_secret 或原 CONFIG_SECRET）", KeyFingerprintOf(configSecret))
+	log.Printf("🔐 配置密钥指纹: %s（来源：%s；迁移实例时请一并带走 data/.config_secret 或原 CONFIG_SECRET）", KeyFingerprintOf(configSecret), configSecretSource)
+	if persisted, ok := PersistedConfigSecret(); ok && persisted != configSecret {
+		log.Printf("⚠️ 检测到两把不同的配置密钥：%s（指纹 %s）与 %s（指纹 %s）。当前优先使用前者；若数据库由后者加密，启动自检会自动回退到 data/.config_secret 并提示清理重复配置",
+			configSecretSource, KeyFingerprintOf(configSecret), persistentConfigSecretPath, KeyFingerprintOf(persisted))
+	}
 	if len(configSecretOld) > 0 {
 		log.Printf("🔑 已加载 %d 个旧配置密钥（CONFIG_SECRET_OLD / data/.config_secret.old），用于解密历史密文", len(configSecretOld))
 	}

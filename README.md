@@ -305,7 +305,8 @@ APP_URL=https://img.example.com ./oneimg
 
 数据库里的存储凭据、系统密钥（`enc:v1:` 密文）和已开启「加密存储」时的图片文件，都依赖 `CONFIG_SECRET`（默认即 `data/.config_secret`）。**只拷数据库不带密钥**会导致存储配置解密失败。
 
-- **正确做法**：迁移时带走整个 `./data` 目录（含隐藏文件 `.config_secret`、`.session_secret` 和 SQLite 数据库），外部数据库再单独导出导入；`.env` 里的 `APP_URL` 等一并带上。注意新实例若显式设置了 `CONFIG_SECRET` 环境变量，它会覆盖 `data/.config_secret`。启动日志会打印 `🔐 配置密钥指纹: xxxxxx`，迁移前后核对一致即可确认密钥没带错。
+- **正确做法**：迁移时带走整个 `./data` 目录（含隐藏文件 `.config_secret`、`.session_secret` 和 SQLite 数据库），外部数据库再单独导出导入；`.env` 里的 `APP_URL` 等一并带上。启动日志会打印 `🔐 配置密钥指纹: xxxxxx（来源：...）`，迁移前后核对一致即可确认密钥没带错。
+- **注意密钥来源优先级**：环境变量 / `.env` 中的 `CONFIG_SECRET`（若显式设置）优先于 `data/.config_secret`。如果两者同时存在且不同，启动日志会打印告警；若前者打不开数据库而 `data/.config_secret` 可以，会自动回退到 `data/.config_secret` 继续启动并提示清理重复配置。升级时如果曾经手动改过 `CONFIG_SECRET` 或沿用旧 `.env`，建议清空环境变量 / `.env` 中的 `CONFIG_SECRET`，统一由 `data/.config_secret` 管理。
 - **只拿到旧密钥、想换用新密钥**：把旧密钥写入 `data/.config_secret.old`（每行一个）或设置 `CONFIG_SECRET_OLD=旧密钥`，启动时自动用当前密钥重加密数据库中的密文（存储凭据、系统密钥无需重填）。若开启了「加密存储」，请保留这个旧密钥文件，历史加密图片仍需它才能解密。
 - **旧密钥已丢失**：启动会被拦住并列出两把密钥的指纹，避免在不知情下继续写入新密钥。确认放弃旧的加密数据后，设 `CONFIG_SECRET_RESET=1` 启动一次即可用当前密钥运行；之后到后台把各存储的凭据重新填写完整保存即可（已加密的历史图片无法恢复）。
 

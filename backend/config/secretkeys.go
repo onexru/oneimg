@@ -43,6 +43,48 @@ func CurrentKeyFingerprint() string {
 	return KeyFingerprintOf(CurrentConfigSecret())
 }
 
+// PersistedConfigSecret 读取 data/.config_secret 中的密钥（若存在且非空）。
+// 不创建文件、不校验长度，只用于比对来源与启动自检回退。
+func PersistedConfigSecret() (string, bool) {
+	data, err := os.ReadFile(persistentConfigSecretPath)
+	if err != nil {
+		return "", false
+	}
+	secret := strings.TrimSpace(string(data))
+	if secret == "" {
+		return "", false
+	}
+	return secret, true
+}
+
+// AdoptPersistedConfigSecret 把当前生效密钥切换为 data/.config_secret 中的密钥。
+// 仅在「当前密钥（来自环境变量或 .env）打不开数据库，而该文件里的密钥可以」时
+// 由启动自检调用；原密钥会被加入旧密钥列表，保证此前由它加密的内容仍可读取与
+// 重加密。返回原密钥与采纳后密钥的指纹，便于日志提示。
+func AdoptPersistedConfigSecret() (oldFingerprint, newFingerprint string, ok bool) {
+	if App == nil {
+		return "", "", false
+	}
+	persisted, exists := PersistedConfigSecret()
+	if !exists {
+		return "", "", false
+	}
+	old := CurrentConfigSecret()
+	if persisted == old {
+		return "", "", false
+	}
+	oldSource := strings.TrimSpace(App.ConfigSecretSource)
+	if oldSource == "" {
+		oldSource = "未知来源"
+	}
+	App.ConfigSecret = persisted
+	App.ConfigSecretSource = persistentConfigSecretPath + "（自动回退，原值来自 " + oldSource + "）"
+	if old != "" {
+		App.ConfigSecretOld = append([]string{old}, App.ConfigSecretOld...)
+	}
+	return KeyFingerprintOf(old), KeyFingerprintOf(persisted), true
+}
+
 // LegacyConfigSecrets 返回与当前密钥不同的旧密钥列表。
 func LegacyConfigSecrets() []string {
 	if App == nil {

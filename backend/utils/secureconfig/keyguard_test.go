@@ -1,6 +1,7 @@
 package secureconfig
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -156,5 +157,90 @@ func TestEnsureConfigKeyReadyRejectsMismatchWithoutLegacy(t *testing.T) {
 	}
 	if fp, _ := readSystemMeta(db, configKeyFPMetaKey); fp != config.KeyFingerprintOf(newSecret) {
 		t.Fatalf("重置后指纹应更新为当前密钥: %q", fp)
+	}
+}
+
+func TestEnsureConfigKeyReadyToleratesMixedCiphertexts(t *testing.T) {
+	const oldSecret = "old-secret-0123456789abcdefghijklmnopqrstuvwxyz"
+	const curSecret = "cur-secret-abcdefghijklmnopqrstuvwxyz0123456789"
+	db := newKeyguardDB(t)
+
+	// 历史残留：一条旧密钥加密的字段。
+	config.App = &config.Config{ConfigSecret: oldSecret}
+	stale, err := encryptString("stale-password")
+	if err != nil {
+		t.Fatalf("加密旧字段失败: %v", err)
+	}
+	if err := db.Create(&models.Buckets{Name: "stale", Type: "telegram", Config: map[string]any{"tg_bot_token": stale}}).Error; err != nil {
+		t.Fatalf("写入旧存储桶失败: %v", err)
+	}
+
+	// 当前密钥正常加密的新字段。
+	config.App = &config.Config{ConfigSecret: curSecret}
+	freshConfig, err := EncryptBucketConfigValues(map[string]any{"s3_secret_key": "sk-fresh"})
+	if err != nil {
+		t.Fatalf("加密新配置失败: %v", err)
+	}
+	if err := db.Create(&models.Buckets{Name: "fresh", Type: "s3", Config: freshConfig}).Error; err != nil {
+		t.Fatalf("写入新存储桶失败: %v", err)
+	}
+
+	// 旧库无指纹，当前密钥能解开部分密文：应按当前密钥启动并记录指纹，
+	// 而不是因为抽到哪一条密文而随机拦住（旧逻辑只看随机一条）。
+	if err := EnsureConfigKeyReady(db); err != nil {
+		t.Fatalf("混合密文库应允许启动: %v", err)
+	}
+	if fp, _ := readSystemMeta(db, configKeyFPMetaKey); fp != config.KeyFingerprintOf(curSecret) {
+		t.Fatalf("混合库指纹应记录当前密钥: %q", fp)
+	}
+}
+
+func TestEnsureConfigKeyReadyAdoptsPersistedSecretFile(t *testing.T) {
+	const envSecret = "env-secret-0123456789abcdefghijklmnopqrstuvwxyz"
+	const fileSecret = "file-secret-abcdefghijklmnopqrstuvwxyz0123456789"
+	db := newKeyguardDB(t)
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.MkdirAll("data", 0o755); err != nil {
+		t.Fatalf("创建 data 目录失败: %v", err)
+	}
+	if err := os.WriteFile("data/.config_secret", []byte(fileSecret+"\n"), 0o600); err != nil {
+		t.Fatalf("写入密钥文件失败: %v", err)
+	}
+
+	// 数据库由 data/.config_secret 中的文件密钥加密。
+	config.App = &config.Config{ConfigSecret: fileSecret}
+	cfg, err := EncryptBucketConfigValues(map[string]any{"s3_secret_key": "sk-file"})
+	if err != nil {
+		t.Fatalf("加密失败: %v", err)
+	}
+	if err := db.Create(&models.Buckets{Name: "s3", Type: "s3", Config: cfg}).Error; err != nil {
+		t.Fatalf("写入存储桶失败: %v", err)
+	}
+
+	// 启动时被环境变量 / .env 里残留的另一把 CONFIG_SECRET 覆盖：应自动回退到文件密钥。
+	config.App = &config.Config{ConfigSecret: envSecret, ConfigSecretSource: "环境变量 CONFIG_SECRET"}
+	if err := EnsureConfigKeyReady(db); err != nil {
+		t.Fatalf("应自动回退到 data/.config_secret 并启动: %v", err)
+	}
+	if config.App.ConfigSecret != fileSecret {
+		t.Fatalf("应采纳文件密钥，当前=%q", config.App.ConfigSecret)
+	}
+	if got := config.CurrentKeyFingerprint(); got != config.KeyFingerprintOf(fileSecret) {
+		t.Fatalf("指纹应为文件密钥: %s", got)
+	}
+	if fp, _ := readSystemMeta(db, configKeyFPMetaKey); fp != config.KeyFingerprintOf(fileSecret) {
+		t.Fatalf("数据库指纹应更新为文件密钥: %q", fp)
+	}
+	if len(config.App.ConfigSecretOld) == 0 || config.App.ConfigSecretOld[0] != envSecret {
+		t.Fatalf("原环境变量密钥应保留为旧密钥: %#v", config.App.ConfigSecretOld)
+	}
+	var bucket models.Buckets
+	if err := db.Where("name = ?", "s3").First(&bucket).Error; err != nil {
+		t.Fatalf("读取存储桶失败: %v", err)
+	}
+	if plain, err := DecryptBucketConfigValues(bucket.Config); err != nil || plain["s3_secret_key"] != "sk-file" {
+		t.Fatalf("凭据应可解密: %#v err=%v", plain, err)
 	}
 }

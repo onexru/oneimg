@@ -473,13 +473,30 @@ func decryptString(cipherText string) (string, error) {
 	}
 }
 
-// decryptUsingCurrentKey 只用当前密钥解密，用于判断某个密文是否已完成重加密。
-func decryptUsingCurrentKey(cipherText string) (string, error) {
+// decryptWithSecret 用任意指定密钥（原始字符串）解开 enc:v1 密文。
+func decryptWithSecret(cipherText, secret string) (string, error) {
 	raw, err := decodeCipherText(cipherText)
 	if err != nil {
 		return "", err
 	}
-	return decryptRawWithKey(raw, getSecretKey())
+	sum := sha256.Sum256([]byte(strings.TrimSpace(secret)))
+	return decryptRawWithKey(raw, sum[:])
+}
+
+// countDecryptable 统计给定密文中能被指定密钥解开的数量。
+func countDecryptable(cipherTexts []string, secret string) int {
+	ok := 0
+	for _, text := range cipherTexts {
+		if _, err := decryptWithSecret(text, secret); err == nil {
+			ok++
+		}
+	}
+	return ok
+}
+
+// decryptUsingCurrentKey 只用当前密钥解密，用于判断某个密文是否已完成重加密。
+func decryptUsingCurrentKey(cipherText string) (string, error) {
+	return decryptWithSecret(cipherText, config.CurrentConfigSecret())
 }
 
 // decryptUsingLegacyKey 只用旧密钥解密（不含当前密钥），用于重加密判定。
