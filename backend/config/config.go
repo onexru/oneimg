@@ -60,6 +60,9 @@ type Config struct {
 
 	// 配置加密
 	ConfigSecret string
+	// ConfigSecretOld 是迁移/换钥过渡期保留的旧密钥：只用于解密，加密始终用 ConfigSecret。
+	// 来自 CONFIG_SECRET_OLD 或 data/.config_secret.old，启动后会自动把数据库密文重加密为当前密钥。
+	ConfigSecretOld []string
 
 	// 反向代理信任列表（IP/CIDR）。
 	//
@@ -159,15 +162,16 @@ DEFAULT_PASS=
 SESSION_SECRET=
 
 # 配置加密密钥（用于敏感配置及图片文件加密，启用加密存储后请勿更换）
-# 留空时自动生成并持久化到 data/.config_secret（同样随 ./data 卷保留）。
+# 留空时自动生成并持久化到 data/.config_secret（同样随 ./data 卷保留），迁移时请一并带走该文件。
+# 如只有旧实例的密钥、想过渡到新密钥：把旧密钥写进 data/.config_secret.old（每行一个）
+# 或设置 CONFIG_SECRET_OLD=旧密钥，重启后会自动把数据库中的密文重加密为当前密钥。
+# 确认旧密钥已丢失、愿放弃旧的加密数据时，可设 CONFIG_SECRET_RESET=1 启动一次（存储凭据需重填）。
 CONFIG_SECRET=
 `
 
-	configSecret := loadOrCreatePersistentConfigSecret()
-
-	// 替换模板中的密钥占位符。SESSION_SECRET 保持留空，由
-	// loadOrCreatePersistentSessionSecret() 统一管理，避免把密钥写进镜像层。
-	envContent := strings.Replace(envTemplate, "CONFIG_SECRET=", "CONFIG_SECRET="+configSecret, 1)
+	// 密钥类自动生成值一律留空，由 loadOrCreatePersistent*() 统一管理并落到
+	// ./data 卷（data/.session_secret、data/.config_secret），避免把密钥写进镜像层。
+	envContent := envTemplate
 
 	// 写入.env文件
 	wd, err := os.Getwd()
@@ -203,7 +207,7 @@ func generateRandomSecret(length int) string {
 // persistent but a generated /app/.env disappears when the container is
 // recreated.
 func loadOrCreatePersistentConfigSecret() string {
-	const secretPath = "./data/.config_secret"
+	const secretPath = persistentConfigSecretPath
 	if stored, err := os.ReadFile(secretPath); err == nil {
 		if secret := strings.TrimSpace(string(stored)); secret != "" {
 			if err := os.Chmod(secretPath, 0600); err != nil {
@@ -330,6 +334,7 @@ func NewConfig() {
 		// 全部存储凭证在数据库泄露后被离线暴力破解。
 		log.Fatal("CONFIG_SECRET must contain at least 32 characters (leave it empty to auto-generate a strong random secret)")
 	}
+	configSecretOld := loadLegacyConfigSecrets()
 
 	// 初始化全局配置
 	App = &Config{
@@ -350,6 +355,7 @@ func NewConfig() {
 		JWTSecret:         jwtSecret,
 		SessionSecret:     sessionSecret,
 		ConfigSecret:      configSecret,
+		ConfigSecretOld:   configSecretOld,
 		DbCaCertPath:      dbCaCertPath,
 		DbSkipCertVerify:  dbSkipCertVerify,
 		DbTLSMode:         dbTLSMode,
@@ -363,6 +369,10 @@ func NewConfig() {
 		DemoMode:          getEnv("DEMO_MODE", "") == "1" || strings.EqualFold(getEnv("DEMO_MODE", ""), "true"),
 	}
 
+	log.Printf("🔐 配置密钥指纹: %s（迁移实例时请一并带走 data/.config_secret 或原 CONFIG_SECRET）", KeyFingerprintOf(configSecret))
+	if len(configSecretOld) > 0 {
+		log.Printf("🔑 已加载 %d 个旧配置密钥（CONFIG_SECRET_OLD / data/.config_secret.old），用于解密历史密文", len(configSecretOld))
+	}
 	if App.DemoMode {
 		log.Println("🖥️ 演示模式已启用：全站只读，禁止上传与一切修改操作")
 	}

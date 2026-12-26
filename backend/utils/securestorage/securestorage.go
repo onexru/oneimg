@@ -92,22 +92,30 @@ func Decrypt(data []byte) ([]byte, error) {
 		return nil, ErrNotEncrypted
 	}
 
-	gcm, err := newGCM()
+	keys, err := encryptionKeys()
 	if err != nil {
 		return nil, err
 	}
 	headerSize := len(fileMagic)
-	minimumSize := headerSize + gcm.NonceSize() + gcm.Overhead()
-	if len(data) < minimumSize {
-		return nil, ErrInvalidFile
+	var firstErr error
+	for _, key := range keys {
+		gcm, err := newGCMWithKey(key)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) < headerSize+gcm.NonceSize()+gcm.Overhead() {
+			return nil, ErrInvalidFile
+		}
+		nonceEnd := headerSize + gcm.NonceSize()
+		plaintext, err := gcm.Open(nil, data[headerSize:nonceEnd], data[nonceEnd:], fileMagic)
+		if err == nil {
+			return plaintext, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
 	}
-
-	nonceEnd := headerSize + gcm.NonceSize()
-	plaintext, err := gcm.Open(nil, data[headerSize:nonceEnd], data[nonceEnd:], fileMagic)
-	if err != nil {
-		return nil, fmt.Errorf("解密文件失败，密钥不匹配或文件已损坏: %w", err)
-	}
-	return plaintext, nil
+	return nil, fmt.Errorf("解密文件失败，密钥不匹配或文件已损坏: %w", firstErr)
 }
 
 // IsEncrypted reports whether data starts with the current encrypted-file
@@ -197,10 +205,14 @@ func PlaintextSize(path string) (int64, bool, error) {
 }
 
 func newGCM() (cipher.AEAD, error) {
-	key, err := encryptionKey()
+	keys, err := encryptionKeys()
 	if err != nil {
 		return nil, err
 	}
+	return newGCMWithKey(keys[0])
+}
+
+func newGCMWithKey(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -208,7 +220,9 @@ func newGCM() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func encryptionKey() ([]byte, error) {
+// encryptionKeys 返回用于文件加密的派生密钥：当前密钥在前，旧密钥在后。
+// 加密只用第一把；解密依次尝试，兼容迁移/换钥前写入的加密图片。
+func encryptionKeys() ([][]byte, error) {
 	if config.App == nil {
 		return nil, ErrKeyNotReady
 	}
@@ -219,9 +233,18 @@ func encryptionKey() ([]byte, error) {
 	if secret == "" {
 		return nil, ErrKeyNotReady
 	}
+	secrets := make([]string, 0, 1+len(config.App.ConfigSecretOld))
+	secrets = append(secrets, secret)
+	secrets = append(secrets, config.LegacyConfigSecrets()...)
 
-	// Domain separation prevents file encryption from reusing the exact key
-	// material used by encrypted configuration fields.
-	sum := sha256.Sum256([]byte("oneimg:file-storage:v1:" + secret))
-	return sum[:], nil
+	keys := make([][]byte, 0, len(secrets))
+	for _, s := range secrets {
+		// Domain separation prevents file encryption from reusing the exact key
+		// material used by encrypted configuration fields.
+		sum := sha256.Sum256([]byte("oneimg:file-storage:v1:" + s))
+		key := make([]byte, len(sum))
+		copy(key, sum[:])
+		keys = append(keys, key)
+	}
+	return keys, nil
 }

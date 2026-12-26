@@ -13,6 +13,7 @@ import (
 	"oneimg/backend/services"
 	"oneimg/backend/utils/authsecurity"
 	"oneimg/backend/utils/images"
+	"oneimg/backend/utils/secureconfig"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -36,6 +37,11 @@ func Init() *System {
 
 	if err := InitializeDefaults(cfg, db.DB); err != nil {
 		log.Fatalf("默认数据初始化失败: %v", err)
+	}
+	// 在写入/加密任何新配置前确认数据库与当前密钥匹配；缺失旧密钥时直接给出
+	// 恢复指引，避免静默换钥后继续运行产生无法解密的数据。
+	if err := secureconfig.EnsureConfigKeyReady(db.DB); err != nil {
+		log.Fatalf("%v", err)
 	}
 	if err := settings.MigrateSecrets(db.DB); err != nil {
 		log.Fatalf("敏感配置迁移失败: %v", err)

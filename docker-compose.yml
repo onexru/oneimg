@@ -74,10 +74,14 @@ services:
       # 两者留空都会自动生成并持久化到 ./data 卷，重启进程或重建容器都不会变：
       #   SESSION_SECRET → data/.session_secret（会话与 OIDC/CAS state 签名）
       #   CONFIG_SECRET  → data/.config_secret （加密存储凭证与图片文件）
-      # CONFIG_SECRET 一旦启用加密存储就不可更换，否则历史内容无法解密。
+      # 迁移实例时请把 data/.config_secret 一并带走；换钥过渡可把旧密钥放进
+      # data/.config_secret.old 或 CONFIG_SECRET_OLD，启动后自动重加密数据库密文。
+      # 确认旧密钥已丢失时设 CONFIG_SECRET_RESET=1 可强制用新密钥启动（旧加密数据不可恢复）。
       # 显式配置时必须 >= 32 字符，否则启动直接失败。
       - SESSION_SECRET=${SESSION_SECRET:-}
       - CONFIG_SECRET=${CONFIG_SECRET:-}
+      - CONFIG_SECRET_OLD=${CONFIG_SECRET_OLD:-}
+      - CONFIG_SECRET_RESET=${CONFIG_SECRET_RESET:-}
 
       # ── 反向代理 ─────────────────────────────────────────────
       # 逗号分隔 IP/CIDR，写反代的**出口地址**。仅这些来源的 X-Forwarded-For

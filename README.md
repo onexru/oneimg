@@ -301,6 +301,14 @@ APP_URL=https://img.example.com ./oneimg
 
 > 只要 `./data` 卷保留，`SESSION_SECRET` / `CONFIG_SECRET` 留空时会自动生成并持久化到卷内，重启进程或重建容器都不会导致用户掉线、也不会让已加密的内容无法解密。反过来说，删除 `./data` 会同时丢失这些密钥。
 
+#### 迁移 / 备份实例
+
+数据库里的存储凭据、系统密钥（`enc:v1:` 密文）和已开启「加密存储」时的图片文件，都依赖 `CONFIG_SECRET`（默认即 `data/.config_secret`）。**只拷数据库不带密钥**会导致存储配置解密失败。
+
+- **正确做法**：迁移时带走整个 `./data` 目录（含隐藏文件 `.config_secret`、`.session_secret` 和 SQLite 数据库），外部数据库再单独导出导入；`.env` 里的 `APP_URL` 等一并带上。注意新实例若显式设置了 `CONFIG_SECRET` 环境变量，它会覆盖 `data/.config_secret`。启动日志会打印 `🔐 配置密钥指纹: xxxxxx`，迁移前后核对一致即可确认密钥没带错。
+- **只拿到旧密钥、想换用新密钥**：把旧密钥写入 `data/.config_secret.old`（每行一个）或设置 `CONFIG_SECRET_OLD=旧密钥`，启动时自动用当前密钥重加密数据库中的密文（存储凭据、系统密钥无需重填）。若开启了「加密存储」，请保留这个旧密钥文件，历史加密图片仍需它才能解密。
+- **旧密钥已丢失**：启动会被拦住并列出两把密钥的指纹，避免在不知情下继续写入新密钥。确认放弃旧的加密数据后，设 `CONFIG_SECRET_RESET=1` 启动一次即可用当前密钥运行；之后到后台把各存储的凭据重新填写完整保存即可（已加密的历史图片无法恢复）。
+
 支持三种数据库：
 1. sqlite （默认）
 2. mysql
@@ -767,7 +775,9 @@ docker run -d --name oneimg -p 8080:8080 \
 | `DB_TLS_MODE` | `auto` | 数据库 TLS 模式，见上文「数据库」 |
 | `DEFAULT_USER` / `DEFAULT_PASS` | `admin` / 空 | 初始管理员；`DEFAULT_PASS` 留空则随机生成 |
 | `SESSION_SECRET` | 空（自动持久化） | 会话与 OIDC/CAS state 签名密钥，留空时生成到 `data/.session_secret` |
-| `CONFIG_SECRET` | 空（自动持久化） | 配置与图片加密密钥，留空时生成到 `data/.config_secret`；显式设置必须 ≥32 字符且不可更换 |
+| `CONFIG_SECRET` | 空（自动持久化） | 配置与图片加密密钥，留空时生成到 `data/.config_secret`；显式设置必须 ≥32 字符且不可随意更换，迁移时随 `./data` 一起带走 |
+| `CONFIG_SECRET_OLD` | 空 | 旧配置密钥（多个用逗号/换行分隔），仅用于迁移/换钥过渡：解开旧密文后自动用当前密钥重加密；也可写入 `data/.config_secret.old` |
+| `CONFIG_SECRET_RESET` | 空 | 设为 `1` 时忽略密钥指纹不匹配、强制用当前密钥启动；仅用于确认旧密钥已丢失并放弃旧加密数据的场景（存储凭据需重填，加密图片不可恢复） |
 | `MAX_FILE_SIZE` | `10485760` | 单文件上限（字节），另有 32MB 硬上限 |
 | `ALLOWED_TYPES` | jpeg/png/gif/webp | 允许的 MIME，逗号分隔 |
 | `UPLOAD_SLOTS` | `2` | 同时处理的上传请求数，上限 16。每个槽位峰值内存约 100~200MB，调大前按机器内存核算；占满时返回 `429` + `Retry-After: 2` |

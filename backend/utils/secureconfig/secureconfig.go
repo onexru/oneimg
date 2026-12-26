@@ -454,7 +454,27 @@ func decryptRawWithKey(raw, key []byte) (string, error) {
 	return string(plain), nil
 }
 
+// decryptString 先用当前密钥解密；失败时依次尝试旧密钥（迁移/换钥过渡）。
 func decryptString(cipherText string) (string, error) {
+	raw, err := decodeCipherText(cipherText)
+	if err != nil {
+		return "", err
+	}
+	if plain, err := decryptRawWithKey(raw, getSecretKey()); err == nil {
+		return plain, nil
+	} else {
+		for _, secret := range config.LegacyConfigSecrets() {
+			sum := sha256.Sum256([]byte(secret))
+			if plain, err := decryptRawWithKey(raw, sum[:]); err == nil {
+				return plain, nil
+			}
+		}
+		return "", err
+	}
+}
+
+// decryptUsingCurrentKey 只用当前密钥解密，用于判断某个密文是否已完成重加密。
+func decryptUsingCurrentKey(cipherText string) (string, error) {
 	raw, err := decodeCipherText(cipherText)
 	if err != nil {
 		return "", err
@@ -462,10 +482,28 @@ func decryptString(cipherText string) (string, error) {
 	return decryptRawWithKey(raw, getSecretKey())
 }
 
+// decryptUsingLegacyKey 只用旧密钥解密（不含当前密钥），用于重加密判定。
+func decryptUsingLegacyKey(cipherText string) (string, error) {
+	raw, err := decodeCipherText(cipherText)
+	if err != nil {
+		return "", err
+	}
+	for _, secret := range config.LegacyConfigSecrets() {
+		sum := sha256.Sum256([]byte(secret))
+		if plain, err := decryptRawWithKey(raw, sum[:]); err == nil {
+			return plain, nil
+		}
+	}
+	return "", errors.New("没有可用的旧密钥")
+}
+
 func getSecretKey() []byte {
-	secret := strings.TrimSpace(config.App.ConfigSecret)
-	if secret == "" {
-		secret = strings.TrimSpace(config.App.SessionSecret)
+	secret := ""
+	if config.App != nil {
+		secret = strings.TrimSpace(config.App.ConfigSecret)
+		if secret == "" {
+			secret = strings.TrimSpace(config.App.SessionSecret)
+		}
 	}
 	sum := sha256.Sum256([]byte(secret))
 	return sum[:]
