@@ -18,7 +18,7 @@
           :maxlength="TAG_MAX_LENGTH"
           class="input-modern pl-9"
           placeholder="输入标签名称，回车即可添加"
-          @keyup.enter="handleAddTag"
+          @keydown.enter="onAddTagEnter"
         />
       </div>
       <div class="flex shrink-0 items-center gap-2">
@@ -148,7 +148,15 @@ const fetchTagList = async () => {
   }
 };
 
+// 输入法选词回车（isComposing / keyCode 229）不是提交，否则打拼音按回车
+// 确认候选词会把半成品标签提交出去。
+const onAddTagEnter = (event) => {
+  if (event.isComposing || event.keyCode === 229) return;
+  handleAddTag();
+};
+
 const handleAddTag = async () => {
+  if (isAdding.value) return;
   errorMsg.value = '';
   const tagName = tagInput.value.trim();
 

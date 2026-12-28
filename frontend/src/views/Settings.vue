@@ -333,6 +333,17 @@ const revertSetting = (key) => {
     systemSettings.value[key] = original && typeof original === 'object' ? JSON.parse(JSON.stringify(original)) : original
 }
 
+// 敏感字段保存成功后同步「已配置 / 无法解密」状态。
+// 只改输入框里的值不够：状态标记还是旧的，页面会继续显示
+// 「原配置无法解密，请重新填写」，直到整页刷新才消失。
+const markSecretConfigured = (key) => {
+    for (const target of [systemSettings.value, initialSettings.value]) {
+        if (!target || !(`${key}_unreadable` in target)) continue
+        target[`${key}_configured`] = true
+        target[`${key}_unreadable`] = false
+    }
+}
+
 const handleFieldBlur = async (key, value) => {
     if (JSON.stringify(value) === JSON.stringify(initialSettings.value[key])) {
         return
@@ -346,7 +357,16 @@ const handleFieldBlur = async (key, value) => {
         const res = await response.json()
         
         if (response.ok && res.code === 200) {
-            initialSettings.value[key] = value
+            // 敏感字段保存后清空输入框：服务端此后只回显「已配置」，
+            // 与刷新后的表现一致，也避免刚填的明文密钥一直留在输入框里。
+            const isSecret = `${key}_unreadable` in systemSettings.value
+            if (isSecret) {
+                if (String(value ?? '').trim()) markSecretConfigured(key)
+                systemSettings.value[key] = ''
+                initialSettings.value[key] = ''
+            } else {
+                initialSettings.value[key] = value
+            }
             Message.success('保存成功')
         } else {
             // 服务端拒绝：输入框退回已保存的值，别让人看着一个没生效的内容离开

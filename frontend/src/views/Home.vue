@@ -261,7 +261,7 @@
                 :aria-invalid="!!newTagError"
                 aria-describedby="upload-new-tag-hint"
                 maxlength="10"
-                @keydown.enter.prevent="createUploadTag"
+                @keydown.enter="onCreateTagEnter"
               />
               <button
                 type="button"
@@ -451,6 +451,14 @@ const onPickTag = (event) => {
 }
 
 // 输入新建：成功后直接选中，并回填到可选列表，避免下次还要重新拉接口
+// 输入法选词回车（isComposing / keyCode 229）不能当作提交，
+// 否则打拼音按回车确认候选词会直接把半成品拿去建标签。
+const onCreateTagEnter = (event) => {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  createUploadTag()
+}
+
 const createUploadTag = async () => {
   newTagError.value = ''
   const name = newTagName.value.trim()
@@ -855,8 +863,8 @@ const confirmForceDeleteImage = (imageId) => {
         type: 'danger',
         busyText: '强制删除中…',
         callback: async (modal) => {
-          await deleteAsync(imageId, { force: true });
-          modal.close();
+          // 强制删除失败时保留弹窗，用户可直接重试或取消
+          if (await deleteAsync(imageId, { force: true })) modal.close();
         }
       }
     ],

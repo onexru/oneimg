@@ -218,17 +218,24 @@ class PopupModal {
       // 输入长度限制交给浏览器原生 maxlength，避免用户在超长内容上白填一遍
       if (field.maxlength) input.maxLength = field.maxlength;
 
+      // 只靠 change（失焦才触发）会漏掉「输入后直接点按钮」的场景：
+      // 部分浏览器点击按钮不会先让输入框失焦，提交时 formData 还是旧值。
+      // 监听 input 实时同步，change 继续负责 select 与 onChange 回调。
+      input.addEventListener('input', (e) => {
+        this.state.formData[field.name] = e.target.value;
+      });
       input.addEventListener('change', (e) => {
         this.state.formData[field.name] = e.target.value;
         if (field.onChange) field.onChange(this, e.target.value);
       });
 
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && field.type !== 'textarea') {
-          e.preventDefault();
-          const confirmBtn = this.footer.querySelector('[class*="bg-primary"]');
-          if (confirmBtn) confirmBtn.click();
-        }
+        if (e.key !== 'Enter' || field.type === 'textarea') return;
+        // 中文/日文输入法选词时的回车不是提交：isComposing / keyCode 229
+        // 直接拦截，否则打拼音按回车确认候选词会把半成品提交出去。
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        this.clickPrimaryButton();
       });
 
       // 密码类字段加「显示 / 隐藏明文」切换：输入密钥、口令时看不见内容没法核对
@@ -287,6 +294,7 @@ class PopupModal {
         danger: 'inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md text-white bg-danger hover:bg-danger/90 transition-colors disabled:cursor-not-allowed disabled:opacity-60'
       };
       button.className = btnStyles[btn.type] || btnStyles.default;
+      button.dataset.buttonType = btn.type || 'default';
       button.textContent = btn.text;
       // 每颗按钮自己的「处理中」文案：测试连接要显示「测试中」，
       // 确认添加显示「处理中…」，不该共用一套。
@@ -343,7 +351,7 @@ class PopupModal {
       if (this.footer.querySelector('button[data-busy-label]')) return;
       const target = trigger instanceof HTMLElement
         ? trigger
-        : buttons.find(button => /bg-primary|bg-danger/.test(button.className));
+        : buttons.find(button => ['primary', 'danger'].includes(button.dataset.buttonType));
       if (!target) return;
       target.dataset.busyLabel = target.textContent.trim();
       target.classList.add('is-busy');
@@ -362,6 +370,17 @@ class PopupModal {
         marked.removeAttribute('aria-busy');
       }
     }
+  }
+
+  /**
+   * 回车提交：优先主按钮，其次危险按钮。之前按 class 里是否含 bg-primary
+   * 查找，主按钮是 danger 的表单（如只有「删除」确认）按回车会毫无反应。
+   */
+  clickPrimaryButton() {
+    if (!this.footer) return;
+    const target = this.footer.querySelector('button[data-button-type="primary"]')
+      || this.footer.querySelector('button[data-button-type="danger"]');
+    if (target) target.click();
   }
 
   /**

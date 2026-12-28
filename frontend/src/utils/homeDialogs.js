@@ -192,9 +192,15 @@ const serializeForm = (modal) => {
 };
 
 /**
- * 清理预览相关资源
+ * 清理预览相关资源。
+ * onClose 在关闭动画结束后才触发（约 300ms），期间若已经打开了新的预览，
+ * 旧弹窗的回调不能把新实例和 currentPreviewImage 清掉。
  */
-const cleanupPreview = () => { currentPreviewImage = null; previewModalInstance = null; };
+const cleanupPreview = (modal) => {
+  if (modal && modal !== previewModalInstance) return;
+  currentPreviewImage = null;
+  previewModalInstance = null;
+};
 
 return { disposeDialogs, previewImage, uploadbyurlmodal, cleanupPreview: () => { previewModalInstance?.close(); }, closeDeletedPreview: id => { if (currentPreviewImage?.id === id) previewModalInstance?.close(); } };
 }

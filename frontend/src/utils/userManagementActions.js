@@ -186,7 +186,10 @@ function openRoleModal(user) {
       {
         text: '重置密码',
         type: 'default',
-        callback: () => {
+        callback: (modal) => {
+          // 先关角色弹窗再打开重置确认，避免两层弹窗叠着：
+          // 重置完成后角色弹窗还留在下面，看着像没关掉。
+          modal.close()
           handleResetPassword(user)
         },
       },
@@ -254,8 +257,10 @@ async function handleResetPassword(user) {
       {
         text: '确定',
         type: 'primary',
-        callback: async () => {
-          await resetPassword(user)
+        callback: async (modal) => {
+          // 成功时必须关掉确认弹窗：否则新密码弹窗下面还压着它，
+          // 关闭新密码弹窗后用户还能再点一次「确定」重复重置。
+          if (await resetPassword(user)) modal.close()
         },
       }
     ]
@@ -330,6 +335,7 @@ const resetPassword = async (user) => {
       }
 
       fetchUsers()
+      return true
     } else {
       message.error(result.message || '重置失败')
     }
@@ -337,6 +343,7 @@ const resetPassword = async (user) => {
     console.error('重置密码失败:', err)
     message.error(err.message || '网络错误，请重试')
   }
+  return false
 }
 
 
