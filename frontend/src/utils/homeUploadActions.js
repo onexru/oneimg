@@ -21,20 +21,39 @@ const handleDragLeave = (e) => {
   }
 };
 
+/**
+ * 单次上传数量超过上限时只弹一条提示并终止本次处理；
+ * 返回 true 表示已拦截，调用方不要再走格式校验或兜底错误提示，
+ * 否则会出现「数量超限」+「请拖拽有效图片」两条提示并存。
+ */
+const exceedsUploadLimit = (files) => {
+  if (files.length <= clientUploadLimits.value.max_upload_files) return false;
+  Message.warning(`每批最多上传 ${clientUploadLimits.value.max_upload_files} 个文件，请分批选择`);
+  return true;
+};
+
+const notifyInvalidDrop = () => {
+  Message.error('请拖拽有效的 JPG、PNG、GIF 或 WebP 图片；SVG 不允许上传', {
+    duration: 3000,
+    position: 'top-right'
+  });
+};
+
 const handleDrop = (e) => {
   e.preventDefault();
   isDragOver.value = false;
 
   const files = Array.from(e.dataTransfer.files);
-  const validFiles = validateFiles(files);
+  if (files.length === 0) {
+    notifyInvalidDrop();
+    return;
+  }
+  if (exceedsUploadLimit(files)) return;
 
+  const validFiles = validateFiles(files);
+  // 没有合法文件时，逐张的格式/大小提示已由 validateFiles 给出，不再叠加通用错误
   if (validFiles.length > 0) {
     uploadFiles(validFiles);
-  } else {
-    Message.error('请拖拽有效的 JPG、PNG、GIF 或 WebP 图片；SVG 不允许上传', {
-      duration: 3000,
-      position: 'top-right'
-    });
   }
 };
 
@@ -51,7 +70,7 @@ const triggerFileInput = () => {
 const handleFileSelect = (e) => {
   if (resumeTask.value) return handleResumeFile(e);
   const files = Array.from(e.target.files);
-  if (files.length > 0) {
+  if (files.length > 0 && !exceedsUploadLimit(files)) {
     const validFiles = validateFiles(files);
     if (validFiles.length > 0) {
       uploadFiles(validFiles);
@@ -85,6 +104,7 @@ const handlePaste = async (e) => {
 
   if (imageFiles.length > 0) {
     e.preventDefault();
+    if (exceedsUploadLimit(imageFiles)) return;
     const valid = validateFiles(imageFiles);
     if (!valid.length) return;
     uploadFiles(valid);
@@ -96,13 +116,9 @@ const handlePaste = async (e) => {
 };
 
 /**
- * 验证文件有效性
+ * 验证文件类型与体积（数量上限由入口统一检查）
  */
 const validateFiles = (files) => {
-  if (files.length > clientUploadLimits.value.max_upload_files) {
-    Message.warning(`每批最多上传 ${clientUploadLimits.value.max_upload_files} 个文件，请分批选择`);
-    return [];
-  }
   return files.filter(file => {
     const error = fileValidationMessage(file, uploadConfig.value);
     if (error) Message.warning(error, { duration: 4000, position: 'top-right' });
@@ -116,6 +132,7 @@ const uploadFiles = async (files) => {
     Message.warning('存储配置正在加载，请稍后重试');
     return;
   }
+  if (exceedsUploadLimit(files)) return;
 
   files = validateFiles(files);
   if (!files.length) return;
