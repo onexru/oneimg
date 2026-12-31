@@ -825,8 +825,10 @@ MySQL / PostgreSQL 的 TLS 由 `DB_TLS_MODE` 控制：
 | `disable` | 不使用 TLS |
 | `preferred` | 服务端支持则使用 TLS，不校验证书；不支持则明文 |
 | `required` | 必须使用 TLS，不校验证书 |
-| `verify-ca` | 必须使用 TLS，校验 CA（`DB_CA_CERT_PATH`，留空使用系统 CA），不校验主机名 |
+| `verify-ca` | 必须使用 TLS，校验 CA（`DB_CA_CERT_PATH`，留空使用系统 CA）；MySQL 及显式配置 CA 的 PostgreSQL 不校验主机名，使用系统 CA 的 PostgreSQL 会同时校验主机名 |
 | `verify-full` | 必须使用 TLS，校验 CA 和主机名（`DB_TLS_SERVER_NAME`，留空等于 `DB_HOST`） |
+
+> PostgreSQL 使用 `verify-ca` 且未配置 `DB_CA_CERT_PATH`（系统 CA）时，pgx 会像 `verify-full` 一样同时校验主机名，避免任意公网证书被接受（pgx 5.14 安全修复）。如果只想校验 CA、不校验主机名，请显式配置 `DB_CA_CERT_PATH`；如果证书主机名与 `DB_HOST` 不同，请改用 `verify-full` 并设置 `DB_TLS_SERVER_NAME`。
 
 同一 Docker 网络内的自建数据库（例如 `DB_HOST=mysql`）无需额外配置；连接云厂商 VPC 内的托管数据库时，如需严格校验请显式设置 `DB_TLS_MODE=verify-full`。启动日志会输出最终生效的模式。
 
